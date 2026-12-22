@@ -30,6 +30,7 @@
 #include "lokinfer/text/postprocess.h"
 #include "lokinfer/text/reasoning.h"
 #include "lokinfer/text/stop.h"
+#include "runners/moe_stream.h"
 
 namespace lk::text {
 
@@ -168,6 +169,10 @@ struct TextModel::Impl {
   std::shared_ptr<const ChatTemplate> tmpl;
 #endif
   std::shared_ptr<rt::Executable> prefill, decode;
+  // manifest "runner": {"kind": "moe_stream"} (MN5 L3.8): the forward pass is a host-driven chain of graph entries with
+  // experts streamed from the SSD (src/text/runners/moe_stream.h); no prefill / decode graph roles. Every step takes the
+  // synchronous logits path (prefill chunks and decode steps call runner->forward).
+  std::shared_ptr<MoeStreamRunner> runner;
   // optional (lokinfer-server S5.4): decodeB[n] = the "decode_b<n>" graph, the token-io decode step of n sessions as
   // one forward (Generation::stepBatch); empty / null below 2
   std::vector<std::shared_ptr<rt::Executable>> decodeB;
@@ -185,6 +190,7 @@ struct TextModel::Impl {
   struct KvGroup {
     int layers = 0, width = 0, rows = 0, window = 0;
     bool state = false;
+    bool positional = false;  // a state group whose rows are per position: not snapshotted (overwritten on reuse)
     DType dtype = DType::F16;
     std::vector<int64_t> shape;  // the graph input's shape
     size_t bytes(int ctx) const {
@@ -231,6 +237,32 @@ int TextModel::maxDecodeBatch() const {
   return 1;
 }
 double TextModel::loadMs() const { return impl_->loadMs; }
+std::string TextModel::runnerStatsJson(bool reset) const {
+  if (!impl_->runner) return "{}";
+  MoeStreamStats& s = impl_->runner->stats();
+  char buf[2048];
+  std::snprintf(buf, sizeof buf,
+                "{\"hits\": %lld, \"misses\": %lld, \"host_hits\": %lld, \"ssd_loads\": %lld, \"host_loads\": %lld, "
+                "\"pf_reads\": %lld, \"pf_used\": %lld, \"pf_wasted\": %lld, \"forwards\": %lld, \"graph_calls\": %lld, "
+                "\"wait_ms\": %.3f, \"cache_ms\": %.3f, \"graph_ms\": %.3f, \"prefill_wait_ms\": %.3f, "
+                "\"prefill_graph_ms\": %.3f, \"prefill_ms\": %.3f, \"prefill_ssd_loads\": %lld, \"prefill_host_loads\": %lld, "
+                "\"pf_skipped\": %lld, \"pf_cancelled\": %lld, \"gpu_slots\": %lld, \"host_slots\": %lld, \"pressure_events\": %lld, \"helped\": %lld, \"helped_ms\": %.1f, \"demotions\": %lld, \"wait_kind_ms\": [%.1f, %.1f, %.1f, %.1f], \"wait_kind_n\": [%lld, %lld, %lld, %lld], \"wait_queued_ms\": %.1f}",
+                (long long)s.hits, (long long)s.misses, (long long)s.hostHits, (long long)s.ssdLoads,
+                (long long)s.hostLoads, (long long)s.pfReads, (long long)s.pfUsed, (long long)s.pfWasted,
+                (long long)s.forwards, (long long)s.graphCalls, s.waitNs / 1e6, s.beginNs / 1e6, s.graphNs / 1e6,
+                s.prefillWaitNs / 1e6, s.prefillGraphNs / 1e6, s.prefillNs / 1e6, (long long)s.prefillSsdLoads,
+                (long long)s.prefillHostLoads, (long long)s.pfSkipped, (long long)s.pfCancelled,
+                (long long)s.gpuSlots, (long long)s.hostSlots, (long long)s.pressureEvents, (long long)s.helped, s.helpedNs / 1e6, (long long)s.demotions, s.waitKindNs[0] / 1e6, s.waitKindNs[1] / 1e6,
+                s.waitKindNs[2] / 1e6, s.waitKindNs[3] / 1e6, (long long)s.waitKindN[0], (long long)s.waitKindN[1],
+                (long long)s.waitKindN[2], (long long)s.waitKindN[3], s.waitQueuedNs / 1e6);
+  if (reset) {
+    const int64_t g = s.gpuSlots, h = s.hostSlots;
+    s = MoeStreamStats{};
+    s.gpuSlots = g;
+    s.hostSlots = h;
+  }
+  return buf;
+}
 const audio::AudioSpec* TextModel::audioSpec() const { return impl_->audio ? &impl_->audio->spec : nullptr; }
 Expected<int> TextModel::audioTokens(size_t samples16k) const {
   if (!impl_->audio) return Status::error("this model takes no audio input");
@@ -272,6 +304,7 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
       Impl::KvGroup k;
       if (g["kind"].asString() == "state") {
         k.state = m.hasState = true;
+        k.positional = g["positional"].kind == json::Value::Kind::Bool && g["positional"].boolean;
         const std::string& dt = g["dtype"].asString();
         if (dt != "f32" && dt != "f16") return Status::error(dir + ": manifest kv_groups: a state group needs dtype f16 or f32");
         k.dtype = dt == "f32" ? DType::F32 : DType::F16;
@@ -305,6 +338,23 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
   m.depth = std::clamp(opts.pipelineDepth, 0, 1);
   if (const char* f = std::getenv("LOKINFER_TEXT_FAULT"); f && std::string(f) == "pos+1") m.faultPosShift = 1;
   if (!gpu()) return Status::error("the text pipeline needs a GPU");
+  if (const json::Value& rn = m.man["runner"]; rn.isObject()) {
+    if (rn["kind"].asString() != "moe_stream")
+      return Status::error(dir + ": unknown runner kind '" + rn["kind"].asString() + "'");
+    auto g = loadGraph(dir, m.man["graphs"][rn["graph"].asString()], opts.settings);
+    if (!g) return Status::error("runner graph: " + g.status().message());
+    auto r = MoeStreamRunner::create(rn, *g, m.man["state"], gpu());
+    if (!r) return Status::error(dir + ": " + r.status().message());
+    m.runner = std::shared_ptr<MoeStreamRunner>(r.take());
+    // the state tensors are built for the export's capacity (positional KV rows); one call per prompt (the runner
+    // chunks it layer-major itself)
+    m.ctx = static_cast<int>(m.man["capacity"].asInt(m.ctx));
+    m.chunk = m.ctx;
+    auto rf = ReasoningFormat::fromJson(m.man["reasoning"], *m.tok);
+    if (!rf) return Status::error(dir + ": " + rf.status().message());
+    m.reasoning = *rf;
+  }
+  if (!m.runner) {  // graph roles
   auto pf = loadGraph(dir, m.man["graphs"]["prefill.gpu"], opts.settings);
   if (!pf) return Status::error("prefill graph: " + pf.status().message());
   m.prefill = *pf;
@@ -366,6 +416,7 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
     if (m.decodeB.size() <= static_cast<size_t>(nb)) m.decodeB.resize(static_cast<size_t>(nb) + 1);
     m.decodeB[static_cast<size_t>(nb)] = *e;
   }
+  }  // not a runner model
   m.loadMs = (nowNs() - t0) / 1e6;
   auto model = std::shared_ptr<TextModel>(new TextModel(std::move(impl)));
   if (opts.warmup) {  // shaders, residency, clocks: one short untimed request through every path
@@ -481,7 +532,7 @@ struct Session::Impl {
         if (!st || !st->mtlBuffer) return Status::error("out of GPU memory for the KV cache");
         kv.push_back(std::move(st));
         std::shared_ptr<rt::Storage> sn;
-        if (g.state && !m.snapMarker.empty()) {
+        if (g.state && !g.positional && !m.snapMarker.empty()) {
           sn = rt::allocateStorage(g.bytes(m.ctx), gpu());
           if (!sn || !sn->mtlBuffer) return Status::error("out of GPU memory for the state snapshot");
         }
@@ -625,6 +676,7 @@ struct Generation::Impl {
   int k = 0;  // placeholder rows consumed
   SamplingParams sp;
   bool sampled = false, tokOut = false;
+  bool syncLogits = false;  // sampled, or a runner model: each decode step returns the logits row
   int64_t tok64 = -1;
   int snapAt = 0;
   int b = 0;  // the next prompt position to prefill
@@ -930,6 +982,7 @@ Status Generation::Impl::begin() {
   sp = req.sampling;
   sp.noPenalty.insert(sp.noPenalty.end(), m.stop.begin(), m.stop.end());  // a penalized stop id can make a model unable to stop
   sampled = sp.needsLogits();
+  syncLogits = sampled || m.runner;
   tokOut = m.prefillTok && !sampled && req.topLogprobs <= 0;  // token 0 straight from the GPU
   tokView = view(&tok64, DType::I64, {1});
   // state snapshot point: a chunk boundary, the state groups copied after it (no snapshot: snapAt 0)
@@ -957,6 +1010,19 @@ Status Generation::Impl::prefillChunk(int cap) {
   // the final chunk of a greedy request, and (no prefill_kv graph) its non-final chunks too: their token is
   // overwritten by the next chunk's (2026-12-10: they ran the logits head and discarded it)
   const bool tokChunk = tokOut && (e == P || !kvOnly);
+  if (m.runner) {
+    LK_RETURN_IF_ERROR(m.runner->forward(ids64.data() + b, e - b, pos, kvv, lv));
+    s.kvIds.insert(s.kvIds.end(), prompt.begin() + b, prompt.begin() + e);
+    ++st.prefillChunks;
+    if (e == snapAt) {
+      s.copyState(true);
+      ++st.stateSnapshots;
+      s.snapIds.assign(prompt.begin(), prompt.begin() + e);
+    }
+    b = e;
+    if (b == P) return afterPrefill();
+    return Status::ok();
+  }
   std::vector<rt::TensorView> in{view(ids64.data() + b, DType::I64, {e - b}), view(&pos, DType::I64, {1})};
   in.insert(in.end(), kvv.begin(), kvv.end());
   if (kvOnly ? m.prefillKvMedia : tokChunk ? m.prefillTokMedia : m.prefillMedia) in.insert(in.begin() + 1, rowsView(k, k + nk));
@@ -1020,7 +1086,7 @@ Status Generation::Impl::afterPrefill() {
   stops.emplace(req.stopStrings);
   maxOut = req.maxOutputTokens < 0 ? INT32_MAX : req.maxOutputTokens;
   phase = Phase::Decode;
-  if (sampled) {
+  if (syncLogits) {
     // synchronous logits path: each step runs the prefill graph on one token and samples on the CPU (the GPU sampler
     // tail is an L7 item); kvIds follows each fed token
     cur = tok0;
@@ -1041,16 +1107,27 @@ Status Generation::Impl::afterPrefill() {
 }
 
 Status Generation::Impl::decodeStep() {
-  if (sampled) {
+  if (syncLogits) {
     int64_t id64 = cur, pos = P + st.outputTokens - 1;
-    std::vector<rt::TensorView> in{view(&id64, DType::I64, {1}), view(&pos, DType::I64, {1})};
-    in.insert(in.end(), kvv.begin(), kvv.end());
-    if (m.prefillMedia) in.insert(in.begin() + 1, dummyRows);
-    out.clear();
-    LK_RETURN_IF_ERROR(m.prefill->run(in, out, std::span<const rt::TensorView>(&lv, 1)));
+    if (m.runner) {
+      LK_RETURN_IF_ERROR(m.runner->forward(&id64, 1, pos, kvv, lv));
+    } else {
+      std::vector<rt::TensorView> in{view(&id64, DType::I64, {1}), view(&pos, DType::I64, {1})};
+      in.insert(in.end(), kvv.begin(), kvv.end());
+      if (m.prefillMedia) in.insert(in.begin() + 1, dummyRows);
+      out.clear();
+      LK_RETURN_IF_ERROR(m.prefill->run(in, out, std::span<const rt::TensorView>(&lv, 1)));
+    }
     s.kvIds.push_back(cur);
     ++st.sampledSteps;
-    cur = sampleToken(static_cast<const float*>(s.logits->data), m.vocab, sp, pos + 1, history);
+    if (sampled) {
+      cur = sampleToken(static_cast<const float*>(s.logits->data), m.vocab, sp, pos + 1, history);
+    } else {  // greedy: the first maximum (= the GPU argmax's tie rule)
+      float mxv;
+      vDSP_Length mi = 0;
+      vDSP_maxvi(static_cast<const float*>(s.logits->data), 1, &mxv, &mi, static_cast<vDSP_Length>(m.vocab));
+      cur = static_cast<int32_t>(mi);
+    }
     if (cur < 0) return Status::error("sampling: every token is banned");
     if (commit(cur)) finalize();
     return Status::ok();

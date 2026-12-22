@@ -18,6 +18,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "lokinfer/ir/ir.h"
@@ -119,6 +120,9 @@ class GpuContext {
   // encoder already holds work; later dispatches get a barrier against it.
   // exec != nullptr: copy icb into exec first and execute exec (icb itself is never executed)
   void executeIndirect(MTL::IndirectCommandBuffer* icb, uint32_t count, MTL::IndirectCommandBuffer* exec = nullptr);
+  // A GPU copy in the open command buffer, ordered after every earlier dispatch (runAsync: an output that can't be
+  // written in place is copied into the caller's buffer on the GPU instead of a commit + wait + memcpy).
+  void copyBuffer(void* srcMtl, size_t srcOff, void* dstMtl, size_t dstOff, size_t bytes);
   // `pso`'s function compiled with supportIndirectCommandBuffers (cached; made resident, as ICBs require).
   MTL::ComputePipelineState* icbPipeline(MTL::ComputePipelineState* pso);
   // Adds an allocation (ICB, buffer) to the residency set.
@@ -273,6 +277,20 @@ class GpuContext {
   MTL4::ComputeCommandEncoder* encoder_ = nullptr;
   MTL4::ArgumentTable* table_ = nullptr;
   MTL::ResidencySet* residency_ = nullptr;
+  // gpu.detach_min_mb (env LOKINFER_GPU_DETACH_MIN_MB, default 0 = off; MN5 L3.8 step 8c): allocations of at least
+  // this size go into a second set that is committed + requested resident but NOT attached to the queue. A queue-
+  // attached set past ~12 GB costs every back-to-back command buffer ~0.45 ms on the GPU (12-22 micro-test: 16 GB
+  // attached 0.494 ms / buffer vs 0.048 detached); keeping the big expert pool out of it lets a ~16 GB working set run
+  // without that cliff.
+  MTL::ResidencySet* side_ = nullptr;
+  size_t sideMinBytes_ = 0;
+  // LOKINFER_GPU_DETACH_PERCB=1: every command buffer attaches the side set (useResidencySet: Metal's documented
+  // route; 12-22 micro-test: a 10 GB set attached per buffer costs nothing, the same set on the queue past ~12 GB
+  // does); 0: the side set is only requested resident
+  bool sidePerCb_ = false;
+  std::unordered_set<MTL::Allocation*> sideAllocs_;
+  void addAllocationFor(MTL::Allocation* b, size_t size);
+  void dropAllocation(MTL::Allocation* b);
   MTL::SharedEvent* event_ = nullptr;
   uint64_t eventValue_ = 0;
   bool residencyDirty_ = false;

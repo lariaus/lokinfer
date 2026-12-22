@@ -6,5 +6,5 @@
  "iphone-gpu/qwen3-asr-1.7b": {"pipeline_depth": 0, "ctx_size": 6656,
    "_why": "e2e_options.json iphone-gpu: one 5 min pass"},
  "mac-gpu/mn5": {"pipeline_depth": 0, "ctx_size": 8448,
-   "_why": "MN5 runs its Python pipeline (models/mn5/pipeline.py, no step queued ahead: decode.pipeline_depth 0); ctx as every text model (prompt-xl 8192 + 128)"}
+   "_why": "MN5 runs the C++ moe_stream runner (models/mn5 = the export_text.py package, format lokinfer-text/1); pipeline_depth 0: the runner syncs per block anyway (A/B: same TPOT); ctx as every text model (prompt-xl 8192 + 128)"}
 }

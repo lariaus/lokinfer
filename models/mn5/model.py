@@ -46,8 +46,12 @@ OTHER_GB = 0.6  # states + arena high-water mark (1024-token prefill chunk) + ke
 
 
 def load_trunk() -> dict:
-    d = FOLD.fold() / "trunk"
-    return {f[:-4]: np.load(d / f, mmap_mode="r") for f in os.listdir(d) if f.endswith(".npy") and ".tmp" not in f}
+    """The fold's trunk arrays, memory-mapped, plus the packed projections (fold.pack()) when present."""
+    sd = {}
+    for d in (FOLD.fold() / "trunk", FOLD.ROOT / "packed"):
+        if d.is_dir():
+            sd.update({f[:-4]: np.load(d / f, mmap_mode="r") for f in os.listdir(d) if f.endswith(".npy") and ".tmp" not in f})
+    return sd
 
 
 class ExpertCache:
@@ -508,7 +512,7 @@ class Mn5:
                  resident: bool | None = None, layered_prefill: bool = True, cold_prefill: bool = True,
                  pf_cold: bool = True, host_lock: bool = False, pf_stage: int = 0, pf_ssd_min: float = 0.0,
                  pin_moe: int = 0, pf_first: int = 0, pf_read: bool = True,
-                 copy_pool: int = 0, pf_votes: int = 0):
+                 copy_pool: int = 0, pf_votes: int = 0, export: bool = False, mix_shared: bool = False):
         """cache_gb: expert slot pool size; default = what fits GPU_BUDGET_GB next to the trunk. basic: the MN5.8
         basic kernels only (the correctness baseline). prefetch: read each MoE block's predicted experts while the
         previous block runs. host_gb: the host-RAM second expert level. n_blocks (Level 2, MN5.14): only the first n blocks
@@ -518,7 +522,9 @@ class Mn5:
         order (slot = expert id), so the GPU finds the experts itself: the whole forward pass is ONE graph with no host
         sync (the streaming path reads the router's ids on the host before each MoE block: 8 command buffers and ~1.4 ms
         of GPU idle per decode token on the 8-block file, MN5.14). cold_prefill / pf_cold: see ExpertCache (a prompt's
-        expert sweep and mispredicted prefetches do not flush the decode-hot experts; MN5 L3.6)."""
+        expert sweep and mispredicted prefetches do not flush the decode-hot experts; MN5 L3.6). export (MN5 L3.8,
+        models/mn5/export_text.py): build the graphs only, constants as GPU aliases of the memory-mapped fold files (no
+        upload, no copy), no expert cache, the pool's slot count symbolic ("S": the C++ runner sizes it)."""
         self.basic = basic
         self.prefetch = prefetch and not basic
         self.pf_ssd_min = pf_ssd_min if self.prefetch else 0.0
@@ -530,10 +536,16 @@ class Mn5:
         # router will see, minus the layers in between) instead of this block's. Default on (12-21: rank precision +1..+6
         # pt, blocks 1-2 recall +0.11..+0.21 on answer-long AND held-out balanced; TPOT -3 %, wasted prefetches -14 %)
         self.pf_read = pf_read and self.prefetch
+        # mix_shared (12-22): a MoE block's mixer graph also runs the FFN parts that do not need the routed experts
+        # (hc_ffn_read, the shared expert, latent_down): mix_i(s, sc, pos, st) -> (s, shared, z), ffn_i(s, shared, z,
+        # slots, ...). The C++ runner commits the mixer before it waits for the experts, so that GPU work fills the
+        # wait (Megatron's shared-expert overlap); the same kernels in the same order: same bits. Streaming path only.
+        self.mix_shared = bool(mix_shared)
         import lokinfer as lk
         from models.mn5 import reference_gguf as R
         self.lk = lk
         self.sd = load_trunk()
+        self.export = export
         # one [beta | alpha] projection per GDP layer (vLLM's in_proj_ba; 2026-12-21 L1: one N = 96 GEMM instead of
         # N = 72 + N = 24, which lost to MLX's pair at 512 rows): rows concatenated once in host memory (0.3 MB per
         # layer); the separate halves leave the dict so no weight is uploaded twice
@@ -541,6 +553,11 @@ class Mn5:
         if not basic:
             for k in [k for k in self.sd if k.endswith("indexer.attn_k.weight.q")]:
                 pb = k[: -len("indexer.attn_k.weight.q")]
+                if pb + "dsa_all.q" in self.sd:  # packed by the fold (models/mn5/fold.py pack(): memory-mapped)
+                    for n in ("attn_q.weight", "attn_k.weight", "attn_v.weight", "indexer.attn_k.weight"):
+                        for e in (".q", ".s"):
+                            self.sd.pop(pb + n + e)
+                    continue
                 for e in (".q", ".s"):
                     # then [q 4096 | k | v | indexer k] (N 4736 = 74 x 64; vLLM's fused_qkv_a_proj, 12-21): the
                     # attention reads the first 4096 columns, the cache write the last 640
@@ -549,6 +566,11 @@ class Mn5:
                         [self.sd.pop(pb + n + e) for n in ("attn_k.weight", "attn_v.weight", "indexer.attn_k.weight")])
         for k in [k for k in self.sd if k.endswith("ssm_beta.weight.q")]:
             pb = k[: -len("ssm_beta.weight.q")]
+            if not basic and pb + "gdp_all.q" in self.sd:  # packed by the fold
+                for n in ("ssm_beta.weight", "ssm_alpha.weight", "gdp_qkv", "attn_gate.weight"):
+                    for e in (".q", ".s"):
+                        self.sd.pop(pb + n + e)
+                continue
             for e in (".q", ".s"):
                 self.sd[pb + "ssm_ba.weight" + e] = np.concatenate([self.sd.pop(pb + "ssm_beta.weight" + e),
                                                                     self.sd.pop(pb + "ssm_alpha.weight" + e)])
@@ -560,11 +582,16 @@ class Mn5:
         if not basic:
             for k in [k for k in self.sd if k.endswith("gdp_qkv.q")]:
                 pb = k[: -len("gdp_qkv.q")]
+                if pb + "gdp_all.q" in self.sd:
+                    continue
                 for e in (".q", ".s"):
                     ba = self.sd.pop(pb + "ssm_ba.weight" + e)
                     self.sd[pb + "gdp_all" + e] = np.concatenate(
                         [self.sd.pop(pb + "gdp_qkv" + e), ba, np.zeros((32,) + ba.shape[1:], ba.dtype),
                          self.sd.pop(pb + "attn_gate.weight" + e)])
+        if export:  # after the packing above: the packed arrays are the fold's memory-mapped files (fold.pack())
+            from models import text_export as X
+            X.alias_constants(self.sd)
         g = R.Weights().g
         meta = g.meta
         self.n_layer = int(meta["nemochonk.block_count"])
@@ -581,7 +608,11 @@ class Mn5:
         self.layered_prefill = layered_prefill  # prefill(): each block's experts read once per prompt (MN5 L3.7)
         self.pools = None
         self.cache = None
-        if self.resident:  # one pool per MoE block, filled by preload_experts(); no slot cache
+        if export:
+            assert not self.resident and not basic
+            from types import SimpleNamespace
+            self.cache = SimpleNamespace(n=lk.Sym("S"), close=lambda: None)
+        elif self.resident:  # one pool per MoE block, filled by preload_experts(); no slot cache
             self.pools = [lk.from_numpy(np.zeros((512, FOLD.SLOT), np.uint8), device="gpu", copy=True) for _ in self.moe]
         else:
             if n_blocks is not None:  # every expert of the kept blocks in the slot pool (the other blocks' trunk unused)
@@ -656,7 +687,9 @@ class Mn5:
 
     def c(self, key):
         if key not in self._c:
-            self._c[key] = self.lk.from_numpy(np.asarray(self.sd[key]), device="gpu")
+            a = self.sd[key]
+            t = getattr(a, "_lk_dev_tensor", None)  # export: the alias of the memory-mapped file
+            self._c[key] = t if t is not None else self.lk.from_numpy(np.asarray(a), device="gpu")
         return self._c[key]
 
     # --- graphs ------------------------------------------------------------------------------------------------------
@@ -774,19 +807,26 @@ class Mn5:
             att = F.mn5_dsa_attn_f16_gpu if self.basic else F.mn5_dsa_attn_opt_f16_gpu
             return self._q80(att(q, kc, vc, sel), p + "attn_output.weight")
 
-        def mix(s, pos, st):
-            a = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_attn_read.weight"), self.c(p + "attn_norm.weight"), EPS)
-            return F.mn5_hc_write_f32_gpu(s, diag["attn"], self.c(p + "hc_attn_write.weight"), mixer(a, pos, st))
+        def pre_experts(s, sc):  # the MoE FFN's work that does not need the routed experts
+            f = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_ffn_read.weight"), self.c(p + "ffn_norm.weight"), EPS)
+            shared = self._q80(self._up_relu2c(f, p + "ffn_up_shexp.weight"), p + "ffn_down_shexp.weight")
+            return shared, self._q80(sc, p + "ffn_latent_down.weight")
 
-        def ffn(s, sc=None, slots=None, wts=None, pool=None, eids=None):
+        def mix(s, pos, st, sc=None):
+            a = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_attn_read.weight"), self.c(p + "attn_norm.weight"), EPS)
+            s = F.mn5_hc_write_f32_gpu(s, diag["attn"], self.c(p + "hc_attn_write.weight"), mixer(a, pos, st))
+            if sc is None:
+                return s
+            return (s, *pre_experts(s, sc))
+
+        def ffn(s, sc=None, slots=None, wts=None, pool=None, eids=None, pre=None):
             if not (dense or moe):
                 return s
-            f = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_ffn_read.weight"), self.c(p + "ffn_norm.weight"), EPS)
             if dense:
+                f = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_ffn_read.weight"), self.c(p + "ffn_norm.weight"), EPS)
                 u = self._q80(self._up_relu2c(f, p + "ffn_up.weight"), p + "ffn_down.weight")
             else:
-                shared = self._q80(self._up_relu2c(f, p + "ffn_up_shexp.weight"), p + "ffn_down_shexp.weight")
-                z = self._q80(sc, p + "ffn_latent_down.weight")
+                shared, z = pre if pre is not None else pre_experts(s, sc)
                 sl = slots if self.resident else lk.ops.to_gpu(slots)
                 if self.basic:
                     y = F.mn5_moe_down_f16_gpu(F.mn5_moe_up_f16_gpu(z, pool, sl), pool, sl, wts)
@@ -873,16 +913,27 @@ class Mn5:
             self._compile("start2", start2, [lk.TensorType(lk.f32, [3, T, 3072]), pos_t] + st_types(blocks))
         for i in moe:
             mix_i, ffn_i, sti = parts[i]
-            self._compile(("mix", i), lambda s, pos, *st, mix_i=mix_i: mix_i(s, pos, st), [self._streams_t(), pos_t] + sti)
+            if self.mix_shared:  # (s, sc, pos, st) -> (s, shared, z); see __init__
+                self._compile(("mix", i), lambda s, sc, pos, *st, mix_i=mix_i: mix_i(s, pos, st, sc),
+                              [self._streams_t(), lk.TensorType(lk.f16, [T, 3072]), pos_t] + sti)
+            else:
+                self._compile(("mix", i), lambda s, pos, *st, mix_i=mix_i: mix_i(s, pos, st),
+                              [self._streams_t(), pos_t] + sti)
             blocks, nxt = run_from(i + 1)
             self._absorb[("ffn", i)] = blocks
-
-            def ffn_seg(s, sc, slots, wts, pool, eids, pos, *flat, ffn_i=ffn_i, blocks=blocks, nxt=nxt):
-                return tail(ffn_i(s, sc, slots, wts, pool, eids), pos, grouped(blocks, flat), blocks, nxt)
-            self._compile(("ffn", i), ffn_seg, [
-                self._streams_t(), lk.TensorType(lk.f16, [T, 3072]), lk.TensorType(lk.i32, [T, 10]),
-                lk.TensorType(lk.f32, [T, 10]), lk.TensorType(lk.u8, [self.cache.n, FOLD.SLOT]),
-                lk.TensorType(lk.i32, [T, 10]), pos_t] + st_types(blocks))
+            rest = [lk.TensorType(lk.i32, [T, 10]), lk.TensorType(lk.f32, [T, 10]),
+                    lk.TensorType(lk.u8, [self.cache.n, FOLD.SLOT]), lk.TensorType(lk.i32, [T, 10]), pos_t]
+            if self.mix_shared:
+                def ffn_seg(s, shared, z, slots, wts, pool, eids, pos, *flat, ffn_i=ffn_i, blocks=blocks, nxt=nxt):
+                    return tail(ffn_i(s, None, slots, wts, pool, eids, pre=(shared, z)), pos, grouped(blocks, flat),
+                                blocks, nxt)
+                self._compile(("ffn", i), ffn_seg, [self._streams_t(), lk.TensorType(lk.f16, [T, 3072]),
+                                                   lk.TensorType(lk.f16, [T, 768])] + rest + st_types(blocks))
+            else:
+                def ffn_seg(s, sc, slots, wts, pool, eids, pos, *flat, ffn_i=ffn_i, blocks=blocks, nxt=nxt):
+                    return tail(ffn_i(s, sc, slots, wts, pool, eids), pos, grouped(blocks, flat), blocks, nxt)
+                self._compile(("ffn", i), ffn_seg, [self._streams_t(), lk.TensorType(lk.f16, [T, 3072])] + rest
+                              + st_types(blocks))
 
     # --- running -------------------------------------------------------------------------------------------------------
     def _segment_resident(self, parts):
@@ -946,10 +997,16 @@ class Mn5:
             slots, pending = self.cache.begin(mi, ids_t.numpy())
             if pred:
                 self.cache.prefetch(mi + 1, pred[0].numpy(), pred[1].numpy() if len(pred) > 1 else None)
-            s = self._exe[("mix", i)](s, p, *self.state[i])  # releases the GIL: the reads progress meanwhile
-            self.cache.finish(pending)
-            out = self._exe[("ffn", i)](s, sc, lk.from_numpy(slots), wts, self.cache.pool, ids_t, p,
-                                         *self._states(("ffn", i)))
+            if self.mix_shared:
+                s, shared, z = self._exe[("mix", i)](s, sc, p, *self.state[i])
+                self.cache.finish(pending)
+                out = self._exe[("ffn", i)](s, shared, z, lk.from_numpy(slots), wts, self.cache.pool, ids_t, p,
+                                             *self._states(("ffn", i)))
+            else:
+                s = self._exe[("mix", i)](s, p, *self.state[i])  # releases the GIL: the reads progress meanwhile
+                self.cache.finish(pending)
+                out = self._exe[("ffn", i)](s, sc, lk.from_numpy(slots), wts, self.cache.pool, ids_t, p,
+                                             *self._states(("ffn", i)))
             if isinstance(out, (tuple, list)):
                 s, ids_t, wts, sc, *pred = out
         return out.numpy()
@@ -979,10 +1036,13 @@ class Mn5:
             slots, pending = self.cache.begin(mi, np.concatenate(eids))
             if len(outs[0]) > 4:  # predicted ids of the next MoE block
                 self.cache.prefetch(mi + 1, np.concatenate([o[4].numpy() for o in outs]))
-            mixed = [self._exe[("mix", i)](o[0], p, *self.state[i]) for o, p in zip(outs, ps)]
+            if self.mix_shared:  # mixed = (s, shared, z) per chunk
+                mixed = [self._exe[("mix", i)](o[0], o[3], p, *self.state[i]) for o, p in zip(outs, ps)]
+            else:
+                mixed = [(self._exe[("mix", i)](o[0], p, *self.state[i]), o[3]) for o, p in zip(outs, ps)]
             self.cache.finish(pending)
             cut = np.cumsum([len(e) for e in eids])[:-1]
-            outs = [self._exe[("ffn", i)](sm, o[3], lk.from_numpy(np.ascontiguousarray(sl)), o[2], self.cache.pool,
+            outs = [self._exe[("ffn", i)](*sm, lk.from_numpy(np.ascontiguousarray(sl)), o[2], self.cache.pool,
                                            o[1], p, *self._states(("ffn", i)))
                     for o, sm, p, sl in zip(outs, mixed, ps, np.split(slots, cut))]
         return outs[-1].numpy()

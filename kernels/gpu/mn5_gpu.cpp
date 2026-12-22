@@ -6,6 +6,7 @@
 #include <Metal/Metal.hpp>
 
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 
 #include "../../src/runtime/gpu_internal.h"
@@ -442,14 +443,18 @@ constexpr char kDownBasic[] = "lk_mn5_moe_down";
 // hs (T 10, 4096) 12-13, ys (T 10, 768) 14-15, map (T 10 + 2048, 4) 16-17. bufs: z 0, pool 1, ids 2, slots 3, wts 4,
 // y 5, hs 6, ys 7, map 8. T <= 32: the decode kernels (hs = h in (t, k) order); else map + grouped up / down + combine.
 struct ExpertsOptState {
-  MTL::ComputePipelineState *upDec, *downDec, *map, *gup, *gdown, *combine, *gup32, *gdown32;
+  MTL::ComputePipelineState *upDec, *downDec, *map, *gup, *gdown, *combine, *gup32, *gdown32, *downPart;
+  bool partial;  // LOKINFER_MN5_DEC_PARTIAL (A/B): decode down as per-expert partials + the k-ordered combine
 };
 Status prepareExpertsOpt(PrepareCtx& pc, const Op&, void** state) {
   auto* st = new ExpertsOptState{pc.gpu->pipeline("lk_mn5_moe_up_dec"), pc.gpu->pipeline("lk_mn5_moe_down_dec"),
                                  pc.gpu->pipeline("lk_mn5_moe_map"), pc.gpu->pipeline("lk_mn5_moe_grouped_up_16_64_2_4_64"),
                                  pc.gpu->pipeline("lk_mn5_moe_grouped_down_16_64_2_4_64"), pc.gpu->pipeline("lk_mn5_moe_combine"), pc.gpu->pipeline("lk_mn5_moe_grouped_up_32_64_4_2_64_pf"),
-                                 pc.gpu->pipeline("lk_mn5_moe_grouped_down_32_64_4_2_64_pf")};
-  if (!st->gup32 || !st->gdown32 || !st->upDec || !st->downDec || !st->map || !st->gup || !st->gdown || !st->combine) {
+                                 pc.gpu->pipeline("lk_mn5_moe_grouped_down_32_64_4_2_64_pf"),
+                                 pc.gpu->pipeline("lk_mn5_moe_down_part_dec"), false};
+  const char* dp = std::getenv("LOKINFER_MN5_DEC_PARTIAL");
+  st->partial = dp && std::atoi(dp) != 0;
+  if (!st->downPart || !st->gup32 || !st->gdown32 || !st->upDec || !st->downDec || !st->map || !st->gup || !st->gdown || !st->combine) {
     delete st;
     return Status::error("missing GPU kernel function for mn5_moe_experts_opt_f16_gpu");
   }
@@ -519,6 +524,20 @@ void runExpertsOpt(ExecCtx& ctx, const KernelArgs& a) {
     bindArg(g, 2, a, 3);
     bindArg(g, 3, a, 6);
     g.dispatchThreadgroups(st->upDec, 4096 / 16, u32(t * 10), 1, 256, 1, 1);
+    if (st->partial) {  // per-expert partials into ys, then wts-weighted sum in k order
+      g.beginDispatch();
+      bindArg(g, 0, a, 6);
+      bindArg(g, 1, a, 1);
+      bindArg(g, 2, a, 3);
+      bindArg(g, 3, a, 7);
+      g.dispatchThreadgroups(st->downPart, 768 / 8, u32(t * 10), 1, 256, 1, 1);
+      g.beginDispatch();
+      bindArg(g, 0, a, 7);
+      bindArg(g, 1, a, 4);
+      bindArg(g, 2, a, 5);
+      g.dispatchThreadgroups(st->combine, 768 / 256, u32(t), 1, 256, 1, 1);
+      return;
+    }
     g.beginDispatch();
     bindArg(g, 0, a, 6);
     bindArg(g, 1, a, 1);

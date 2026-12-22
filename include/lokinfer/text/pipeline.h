@@ -155,6 +155,8 @@ class TextModel {
   int pipelineDepth() const;
   int maxDecodeBatch() const;  // the largest n with a decode_b<n> graph (1: none)
   double loadMs() const;
+  // Runner models (manifest "runner"): the expert cache / driver counters as JSON ("{}" otherwise); reset clears them.
+  std::string runnerStatsJson(bool reset = false) const;
   // The rendered prompt text and its segments' ids (chat mode), without running the model.
   Expected<std::string> render(const json::Value& messages, const json::Value& kwargs, bool addGenerationPrompt) const;
   Expected<std::vector<int32_t>> renderIds(const json::Value& messages, const json::Value& kwargs,

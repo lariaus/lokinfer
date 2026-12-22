@@ -208,6 +208,45 @@ def lokinfer(kw: dict | None = None) -> list[dict]:
     return out
 
 
+def cpp() -> list[dict]:
+    """The C++ driver (MN5 L3.8: lokinfer-text/1 folder with the moe_stream runner, models/mn5/export_text.py): the same
+    session as lokinfer(), timed from the pipeline's own stamps + the runner's counters (reset per request)."""
+    from lokinfer import _lokinfer as C
+    t0 = time.perf_counter()
+    m = C.text.TextModel.load(str(Path.home() / ".cache/lokinfer/models/mn5-mxfp4"), ctx_size=8448, warmup=False)
+    out = [{"req": "load", "load_ms": (time.perf_counter() - t0) * 1e3}]
+    s = C.text.Session(m)
+    a, mt = scen("answer-long"), scen("multiturn-warm")
+    reqs = (("R1 answer-long cold", a, False, None), ("R2 multiturn-warm", mt, True, mt["messages"][:-1]),
+            ("R3 answer-long warm-cache", a, False, None))
+    for tag, sc, reuse, prime in reqs:
+        kw = json.dumps(sc["kwargs"])
+        if prime is not None:
+            s.generate(messages=json.dumps(prime), kwargs=kw, max_output_tokens=1, ignore_eos=True, keep_cache=True)
+        m.runner_stats(True)
+        r = s.generate(messages=json.dumps(sc["messages"]), kwargs=kw, max_output_tokens=sc["osl"], temperature=0,
+                       ignore_eos=True, keep_cache=reuse)
+        st, ts = r["stats"], r["stats"]["stamps_ns"]
+        rs = json.loads(m.runner_stats(True))
+        n = len(r["output_ids"])
+        nd = max(n - 1, 1)
+        out.append({"req": tag, "ttft_ms": st["ttft_ms"], "tpot_ms": st["tpot_ms"], "cached_tokens": st["cached_tokens"],
+                    "render_ms": (ts["rendered"] - ts["submit"]) / 1e6,
+                    "tokenize_ms": (ts["tokenized"] - ts["rendered"]) / 1e6,
+                    "prefill_ms": (ts["prefill_done"] - ts["tokenized"]) / 1e6,
+                    "prefill_cache_wait_ms": rs["prefill_wait_ms"], "prefill_graph_calls_ms": rs["prefill_graph_ms"],
+                    "prefill_ssd_loads": rs["prefill_ssd_loads"], "prefill_host_loads": rs["prefill_host_loads"],
+                    "cache_wait_ms_tok": (rs["wait_ms"] - rs["prefill_wait_ms"]) / nd,
+                    "graph_calls_ms_tok": (rs["graph_ms"] - rs["prefill_graph_ms"]) / nd,
+                    "cache_bookkeeping_ms_tok": rs["cache_ms"] / max(rs["forwards"], 1),
+                    "ssd_loads_tok": (rs["ssd_loads"] - rs["prefill_ssd_loads"]) / nd,
+                    "host_loads_tok": (rs["host_loads"] - rs["prefill_host_loads"]) / nd,
+                    "pf_wasted": rs["pf_wasted"], "graph_calls_tok": rs["graph_calls"] / max(rs["forwards"], 1),
+                    "state_restores": st["state_restores"], "state_snapshots": st["state_snapshots"],
+                    "ids_sha": __import__("hashlib").sha256(str(list(r["output_ids"])).encode()).hexdigest()[:12]})
+    return out
+
+
 def _timed(T, key, f, a, k):
     t0 = time.perf_counter_ns()
     try:
@@ -234,6 +273,14 @@ def main():
                 if "RESULT" not in ch.stdout:
                     print(ch.stderr[-3000:], file=sys.stderr)
                     raise SystemExit("lokinfer session failed")
+                res = json.loads(ch.stdout.split("RESULT")[-1])
+            elif eng == "cpp":
+                ch = subprocess.run([sys.executable, "-c", "import json,sys;sys.path.insert(0,'.');"
+                                     "from bench.models.mn5_components import cpp;"
+                                     "print('RESULT'+json.dumps(cpp()))"], cwd=ROOT, capture_output=True, text=True)
+                if "RESULT" not in ch.stdout:
+                    print(ch.stderr[-3000:], file=sys.stderr)
+                    raise SystemExit("cpp session failed")
                 res = json.loads(ch.stdout.split("RESULT")[-1])
             else:
                 res = llamacpp()
