@@ -24,7 +24,8 @@ class TestVocab final : public Vocab {
   TestVocab() {
     for (const char* s : {"<bos>", "<eos>", "<|turn>", "<turn|>", "<|channel>", "<channel|>", "<|tool_call>",
                           "<tool_call|>", "<|\"|>", "<|tool_response>", "<think>", "</think>", "<tool_call>",
-                          "</tool_call>", "<|python_tag|>", "<|eom_id|>"})
+                          "</tool_call>", "<|python_tag|>", "<|eom_id|>", "[TOOL_CALLS]", "[ARGS]", "[THINK]", "[/THINK]",
+                          "[INST]", "[/INST]"})
       add(s, true);
   }
   std::string_view bytes(int32_t id) const override { return pieces_[static_cast<size_t>(id)]; }
@@ -94,6 +95,7 @@ Parsed run(TestVocab& v, ToolFormat tf, const std::string& prompt, const std::st
   ReasoningFormat rf;
   if (tf == ToolFormat::Gemma4) rf = ReasoningFormat{v.idOf("<|channel>"), v.idOf("<channel|>"), "thought\n"};
   if (tf == ToolFormat::HermesJson) rf = ReasoningFormat{v.idOf("<think>"), v.idOf("</think>"), ""};
+  if (tf == ToolFormat::Mistral) rf = ReasoningFormat{v.idOf("[THINK]"), v.idOf("[/THINK]"), ""};
   auto fmt = OutputFormat::make(tf, rf, v);
   REQUIRE(fmt.isOk());
   OutputParser p(*fmt, v, v.tokenize(prompt), parseTools);
@@ -102,8 +104,14 @@ Parsed run(TestVocab& v, ToolFormat tf, const std::string& prompt, const std::st
   for (int32_t id : v.tokenize(output, rng, maxPiece)) {
     const size_t before = ev.size();
     p.push(id, ev);
-    if (hold && p.inToolCall())  // hold mode: nothing of an open call is emitted
-      for (size_t i = before; i < ev.size(); ++i) CHECK(ev[i].kind != Kind::ToolBegin);
+    if (hold) {  // hold mode: a call is emitted whole (its begin and end in one push), never while it is open
+      std::map<int, int> open;
+      for (size_t i = before; i < ev.size(); ++i) {
+        if (ev[i].kind == Kind::ToolBegin) open[ev[i].index] = 1;
+        if (ev[i].kind == Kind::ToolEnd) open.erase(ev[i].index);
+      }
+      CHECK(open.empty());
+    }
   }
   p.finish(ev);
   Parsed r;
@@ -361,6 +369,33 @@ TEST_CASE("output parser: llama3_json cut-off call (Option B: dropped in hold mo
   CHECK(streamed.content == "{\"name\": \"g\", \"parameters\": {\"a\": \"tex");
   CHECK(toolFormatFromName("llama3_json").isOk());
   CHECK(std::string(toolFormatName(ToolFormat::Llama3Json)) == "llama3_json");
+}
+
+TEST_CASE("output parser: mistral thinking, content, parallel calls", "[text][output_parser]") {
+  auto r = check(ToolFormat::Mistral, "[INST]hi[/INST]",
+                 "[THINK]Read it first.[/THINK]On it.[TOOL_CALLS]read[ARGS]{\"path\": \"a \\\"b\\\" \xC3\xA9.txt\", "
+                 "\"lines\": [1, {\"x\": \"}\"}]}[TOOL_CALLS]bash[ARGS] {\"command\": \"ls\"}\n");
+  CHECK(r.reasoning == "Read it first.");
+  CHECK(r.content == "On it.");
+  REQUIRE(r.calls.size() == 2);
+  CHECK(r.calls[0] == Call{"read", "{\"path\": \"a \\\"b\\\" \xC3\xA9.txt\", \"lines\": [1, {\"x\": \"}\"}]}"});
+  CHECK(r.calls[1] == Call{"bash", "{\"command\": \"ls\"}"});
+  CHECK(r.truncated == 0);
+  CHECK(r.malformed == 0);
+}
+
+TEST_CASE("output parser: mistral cut-off call, bad name, tool_choice none", "[text][output_parser]") {
+  auto cut = check(ToolFormat::Mistral, "", "ok[TOOL_CALLS]edit[ARGS]{\"path\": \"x\", \"new");
+  CHECK(cut.content == "ok");
+  REQUIRE(cut.calls.size() == 1);  // stream mode: begun, then ended as truncated (hold mode drops it: check())
+  CHECK(cut.truncated == 1);
+  auto bad = check(ToolFormat::Mistral, "", "[TOOL_CALLS]not a name[ARGS]{}");
+  CHECK(bad.calls.empty());
+  CHECK(bad.malformed == 1);
+  CHECK(bad.content == "not a name{}");
+  auto none = check(ToolFormat::Mistral, "", "[TOOL_CALLS]f[ARGS]{\"a\": 1}", false);
+  CHECK(none.calls.empty());
+  CHECK(none.content == "f{\"a\": 1}");
 }
 
 TEST_CASE("output parser: utf8CompletePrefix and jsonEscapeAppend", "[text][output_parser]") {

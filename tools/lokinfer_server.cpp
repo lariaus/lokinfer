@@ -75,7 +75,7 @@ const char* kUsage = R"(usage: lokinfer-server (--model DIR|ID | --mock [SCRIPT.
   --mock [FILE]          serve the mock model (a script: include/lokinfer/server/mock.h; no file: echo replies)
   --model DIR|ID         a lokinfer text model folder, or an id under ~/.cache/lokinfer/models/
   --ctx-size N           --model: KV capacity per slot in tokens (default: the folder's e2e_options.json)
-  --tool-format F        --model: override the manifest's tool_format (gemma4, hermes_json, llama3_json, none)
+  --tool-format F        --model: override the manifest's tool_format (gemma4, hermes_json, llama3_json, mistral, none)
   --host HOST            bind address (default 127.0.0.1)
   --port N               port (default 8080; 0 = any free port)
   --model-id ID          the model id reported and expected (default: the model's)

@@ -247,6 +247,20 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       with pi: optimize serving MN5 through pi (lokinfer-server merged to main + the C++ driver).
       12-22 09:13 START (user: "you can keep going to the next tasks"): read SRV + server worktree state, research,
       merge mn5-cpp + server into main, then measure / optimize MN5 serving through pi.
+      - [x] 4a merge: server was already in main (0ed166d); mn5-cpp merged 09:14 (502595e, clean merge-tree).
+      - [~] 4b Mistral tool-call parser (tool_format "mistral": [TOOL_CALLS]NAME[ARGS]{...}, parallel calls, streamed
+            args, cut-off / bad-name / tool_choice none) + Catch2 tests; MN5 export + manifest get "tool_format".
+            Search online first: vLLM mistral_tool_parser (v11+ name + args layout), llama.cpp common/chat.cpp Mistral
+            paths, the MN5 chat template's tool blocks.
+      - [ ] 4c MN5 behind lokinfer-server: load (1 slot: one expert cache, never weights twice), greedy ids via HTTP =
+            the pipeline, tool calls round-trip through the template, pi end to end (read / edit / bash session).
+            Search online first: pi models.json custom OpenAI provider, llama-server --jinja Mistral tool handling.
+      - [ ] 4d serving perf vs llama-server (same GGUF, same moe cache budget) through the HTTP bench worker: pi-shaped
+            prompts (pi system prompt + tools, multi-turn prefix reuse): TTFT cold / warm, TPOT. Search online first:
+            llama-server slot prompt cache / cache_reuse, vLLM benchmark_serving multi-turn.
+      - [ ] 4e sampled decode (pi's default temperature): measure the unpipelined CPU-sampling path on MN5, fix if it
+            loses. Search online first: llama.cpp GPU sampling (backend sampler), MLX sampling on device.
+      - [ ] 4f optimize every serving cell that loses, re-record.
 
 - [x] MN5.0 plan + todo + dashboard + research (18:30: plan doc docs/impl-notes/mn5-port-plan.md; GGUF header parsed:
       40 blocks, experts MXFP4 bit-exact, trunk Q8_0 re-quantized from BF16, experts 47.9 GB / rest 5.45 GB; forward pass

@@ -16,6 +16,7 @@ Expected<ToolFormat> toolFormatFromName(std::string_view name) {
   if (name == "gemma4") return ToolFormat::Gemma4;
   if (name == "hermes_json") return ToolFormat::HermesJson;
   if (name == "llama3_json") return ToolFormat::Llama3Json;
+  if (name == "mistral") return ToolFormat::Mistral;
   return Status::error("unknown tool_format '" + std::string(name) + "' (gemma4, hermes_json, llama3_json, none)");
 }
 
@@ -24,6 +25,7 @@ const char* toolFormatName(ToolFormat f) {
     case ToolFormat::Gemma4: return "gemma4";
     case ToolFormat::HermesJson: return "hermes_json";
     case ToolFormat::Llama3Json: return "llama3_json";
+    case ToolFormat::Mistral: return "mistral";
     default: return "none";
   }
 }
@@ -46,6 +48,9 @@ Expected<OutputFormat> OutputFormat::make(ToolFormat tools, ReasoningFormat reas
     LK_RETURN_IF_ERROR(need("</tool_call>", f.toolClose));
   } else if (tools == ToolFormat::Llama3Json) {
     f.toolOpen = vocab.idOf("<|python_tag|>");  // optional: -1 when the vocabulary has none
+  } else if (tools == ToolFormat::Mistral) {
+    LK_RETURN_IF_ERROR(need("[TOOL_CALLS]", f.toolOpen));
+    LK_RETURN_IF_ERROR(need("[ARGS]", f.argsMarker));
   }
   return f;
 }
@@ -442,6 +447,30 @@ void g4Repair(Impl& c) {
 }
 
 // hermes_json: one body byte (sets c.bad when the body is not an object).
+// mistral: one byte of the argument object after [ARGS] (copied until the top-level object closes).
+void mistralChar(Impl& c, char ch) {
+  if (c.argsDone || c.bad) return;
+  if (!c.argsStarted) {
+    if (isWs(ch)) return;
+    if (ch != '{') {
+      c.bad = true;
+      return;
+    }
+    c.argsStarted = true;
+    c.sawArgs = true;
+  }
+  c.out.push_back(ch);
+  if (c.inStr) {
+    if (c.hesc) c.hesc = false;
+    else if (ch == '\\') c.hesc = true;
+    else if (ch == '"') c.inStr = false;
+    return;
+  }
+  if (ch == '"') c.inStr = true;
+  else if (ch == '{' || ch == '[') ++c.depth;
+  else if ((ch == '}' || ch == ']') && --c.depth == 0) c.argsDone = true;
+}
+
 void hermesChar(Impl& c, char ch) {
   using Hv = Impl::Hv;
   if (c.bodyDone) return;
@@ -565,9 +594,42 @@ void hermesChar(Impl& c, char ch) {
 }  // namespace
 
 void OutputParser::push(int32_t id, std::vector<OutputEvent>& out) {
+  if (call_ && fmt_.tools == ToolFormat::Mistral && id == fmt_.toolOpen) endCall(call_->begun && call_->argsDone, out);
   if (call_) {
     Impl& c = *call_;
     if (id == fmt_.toolClose) return endCall(true, out);
+    std::vector<OutputEvent>& dst0 = holdCalls_ ? c.held : out;
+    if (fmt_.tools == ToolFormat::Mistral) {
+      if (id == fmt_.argsMarker) {
+        if (c.begun || c.bad) return;
+        const std::string_view h = trim(c.header);
+        if (h.empty() || h.find_first_of(" \t\r\n{}[]\"") != std::string_view::npos) {
+          c.bad = true;
+          return;
+        }
+        c.begun = true;
+        ++calls_;
+        dst0.push_back({OutputEvent::Kind::ToolBegin, c.index, std::string(h)});
+        return;
+      }
+      if (vocab_.special(id)) return;
+      const std::string_view b = vocab_.bytes(id);
+      c.raw.append(b);
+      if (!c.begun) {
+        if (!c.bad) c.header.append(b);
+        return;
+      }
+      for (char ch : b) mistralChar(c, ch);
+      if (c.out.empty()) return;
+      c.pend += c.out;
+      c.out.clear();
+      const size_t n = utf8CompletePrefix(c.pend);
+      if (n > 0) {
+        dst0.push_back({OutputEvent::Kind::ToolArgs, c.index, utf8Lossy(std::string_view(c.pend).substr(0, n))});
+        c.pend.erase(0, n);
+      }
+      return;
+    }
     std::vector<OutputEvent>& dst = holdCalls_ ? c.held : out;  // hold mode: released when the call closes
     if (fmt_.tools == ToolFormat::Gemma4 && id == fmt_.stringDelim) {
       if (!c.begun) {
@@ -815,7 +877,9 @@ void OutputParser::endCall(bool closed, std::vector<OutputEvent>& out) {
 void OutputParser::finish(std::vector<OutputEvent>& out) {
   // gemma4: a call whose arguments closed but whose <tool_call|> never came (the turn ended on <turn|> / <eos>, which
   // some checkpoints emit instead: vLLM's gemma4 parser takes them as the terminator) is complete
-  if (call_) endCall(call_->fmt == ToolFormat::Gemma4 && call_->begun && call_->argsDone, out);
+  if (call_)
+    endCall((call_->fmt == ToolFormat::Gemma4 || call_->fmt == ToolFormat::Mistral) && call_->begun && call_->argsDone,
+            out);
   if (l3_ == L3::Start && !l3Buf_.empty()) textPend_.insert(0, l3Buf_), l3Buf_.clear();  // whitespace only
   if (l3_ == L3::Hold) l3Finish(out);
   flushText(out, true);

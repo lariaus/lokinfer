@@ -105,6 +105,7 @@ def export(out: Path | None = None, capacity: int | None = None, mix_shared: boo
             "add_bos": False,  # the template writes its own <s>
             "stop_ids": [int(meta["tokenizer.ggml.eos_token_id"])],
             "reasoning": REASONING,
+            "tool_format": "mistral",  # the server's tool-call parser: [TOOL_CALLS]NAME[ARGS]{...} (lokinfer/text/output_parser.h)
             "graphs": graphs,
             "runner": {
                 "kind": "moe_stream",

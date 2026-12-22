@@ -15,6 +15,10 @@
 //                is '{' (or that reaches <|python_tag|>) is held and decided at finish(): calls if every object is a
 //                call, else content. Text after the calls is content; an unbalanced trailing object counts as truncated.
 //                Only enable it when the request has tools (a JSON answer to a plain question must stay content).
+//   mistral      [TOOL_CALLS]NAME[ARGS]{...} per call, repeated for parallel calls, then the end of the reply (Mistral
+//                v11+ templates: Mistral 5 Nano, Magistral, Devstral). The bytes between [TOOL_CALLS] and [ARGS] are
+//                the name; the argument object is streamed as written; a call ends at the next [TOOL_CALLS] or at
+//                finish() (complete when its object closed, else truncated).
 //   none         no tool parsing (tool_choice "none": calls stay text, the markers are dropped like any special token)
 // Reasoning uses the manifest's "reasoning" markers (lokinfer/text/reasoning.h); a tool-call open marker also ends an
 // unclosed reasoning block (Gemma 4 may call a tool from inside its thoughts).
@@ -61,14 +65,15 @@ class TokenizerVocab final : public Vocab {
   std::shared_ptr<const Tokenizer> tok_;
 };
 
-enum class ToolFormat { None, Gemma4, HermesJson, Llama3Json };
+enum class ToolFormat { None, Gemma4, HermesJson, Llama3Json, Mistral };
 Expected<ToolFormat> toolFormatFromName(std::string_view name);
 const char* toolFormatName(ToolFormat f);
 
 struct OutputFormat {
   ToolFormat tools = ToolFormat::None;
   int32_t toolOpen = -1, toolClose = -1;  // gemma4 <|tool_call> / <tool_call|>; hermes_json <tool_call> / </tool_call>;
-                                          // llama3_json <|python_tag|> / none
+                                          // llama3_json <|python_tag|> / none; mistral [TOOL_CALLS] / none
+  int32_t argsMarker = -1;                // mistral [ARGS]
   int32_t stringDelim = -1;               // gemma4 <|"|>
   ReasoningFormat reasoning;              // invalid = no reasoning split
   // The marker ids of `tools` from the vocabulary (an error names a missing marker).
