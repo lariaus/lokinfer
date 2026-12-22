@@ -5,6 +5,7 @@
 // The C++ port of models/mn5/model.py (ExpertCache + Mn5.forward / prefill) with the same defaults, so the same tokens.
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -218,7 +219,11 @@ class MoeStreamRunner {
   bool pfDefer_ = false;
   std::shared_ptr<rt::Storage> mixBuf2_;  // the mixer output of odd blocks (mixBuf_ = even): never aliases in flight
   std::shared_ptr<rt::Storage> slotBuf_[2];
-  std::shared_ptr<rt::Storage> stage_[3];  // early_mix: host-memory FFN inputs copied to the GPU
+  std::shared_ptr<rt::Storage> stage_[4];  // host-memory inputs copied to the GPU (early FFN: 0-2, the mixer's sc: 3)
+  // mix_shared (manifest runner, 12-22): mix_i(s, sc, pos, st) -> (s, shared f16[T, 3072], z f16[T, 768]) and ffn_i
+  // takes (s, shared, z, slots, ...): the shared expert + latent_down run in the mixer, before the expert wait
+  bool mixShared_ = false;
+  std::shared_ptr<rt::Storage> mixAux_[2][2];  // [block parity][shared, z]: the async mixer's extra outputs
   std::vector<std::shared_ptr<rt::Storage>> ffnOut_[2];
   std::vector<size_t> ffnOutBytes_;
   // per block, the decode FFN's outputs (dtype, shape), learned from its first synchronous one-token call

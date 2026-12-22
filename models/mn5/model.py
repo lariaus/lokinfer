@@ -512,7 +512,7 @@ class Mn5:
                  resident: bool | None = None, layered_prefill: bool = True, cold_prefill: bool = True,
                  pf_cold: bool = True, host_lock: bool = False, pf_stage: int = 0, pf_ssd_min: float = 0.0,
                  pin_moe: int = 0, pf_first: int = 0, pf_read: bool = True,
-                 copy_pool: int = 0, pf_votes: int = 0, export: bool = False):
+                 copy_pool: int = 0, pf_votes: int = 0, export: bool = False, mix_shared: bool = False):
         """cache_gb: expert slot pool size; default = what fits GPU_BUDGET_GB next to the trunk. basic: the MN5.8
         basic kernels only (the correctness baseline). prefetch: read each MoE block's predicted experts while the
         previous block runs. host_gb: the host-RAM second expert level. n_blocks (Level 2, MN5.14): only the first n blocks
@@ -536,6 +536,11 @@ class Mn5:
         # router will see, minus the layers in between) instead of this block's. Default on (12-21: rank precision +1..+6
         # pt, blocks 1-2 recall +0.11..+0.21 on answer-long AND held-out balanced; TPOT -3 %, wasted prefetches -14 %)
         self.pf_read = pf_read and self.prefetch
+        # mix_shared (12-22): a MoE block's mixer graph also runs the FFN parts that do not need the routed experts
+        # (hc_ffn_read, the shared expert, latent_down): mix_i(s, sc, pos, st) -> (s, shared, z), ffn_i(s, shared, z,
+        # slots, ...). The C++ runner commits the mixer before it waits for the experts, so that GPU work fills the
+        # wait (Megatron's shared-expert overlap); the same kernels in the same order: same bits. Streaming path only.
+        self.mix_shared = bool(mix_shared)
         import lokinfer as lk
         from models.mn5 import reference_gguf as R
         self.lk = lk
@@ -802,19 +807,26 @@ class Mn5:
             att = F.mn5_dsa_attn_f16_gpu if self.basic else F.mn5_dsa_attn_opt_f16_gpu
             return self._q80(att(q, kc, vc, sel), p + "attn_output.weight")
 
-        def mix(s, pos, st):
-            a = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_attn_read.weight"), self.c(p + "attn_norm.weight"), EPS)
-            return F.mn5_hc_write_f32_gpu(s, diag["attn"], self.c(p + "hc_attn_write.weight"), mixer(a, pos, st))
+        def pre_experts(s, sc):  # the MoE FFN's work that does not need the routed experts
+            f = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_ffn_read.weight"), self.c(p + "ffn_norm.weight"), EPS)
+            shared = self._q80(self._up_relu2c(f, p + "ffn_up_shexp.weight"), p + "ffn_down_shexp.weight")
+            return shared, self._q80(sc, p + "ffn_latent_down.weight")
 
-        def ffn(s, sc=None, slots=None, wts=None, pool=None, eids=None):
+        def mix(s, pos, st, sc=None):
+            a = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_attn_read.weight"), self.c(p + "attn_norm.weight"), EPS)
+            s = F.mn5_hc_write_f32_gpu(s, diag["attn"], self.c(p + "hc_attn_write.weight"), mixer(a, pos, st))
+            if sc is None:
+                return s
+            return (s, *pre_experts(s, sc))
+
+        def ffn(s, sc=None, slots=None, wts=None, pool=None, eids=None, pre=None):
             if not (dense or moe):
                 return s
-            f = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_ffn_read.weight"), self.c(p + "ffn_norm.weight"), EPS)
             if dense:
+                f = F.mn5_hc_read_f32_gpu(s, self.c(p + "hc_ffn_read.weight"), self.c(p + "ffn_norm.weight"), EPS)
                 u = self._q80(self._up_relu2c(f, p + "ffn_up.weight"), p + "ffn_down.weight")
             else:
-                shared = self._q80(self._up_relu2c(f, p + "ffn_up_shexp.weight"), p + "ffn_down_shexp.weight")
-                z = self._q80(sc, p + "ffn_latent_down.weight")
+                shared, z = pre if pre is not None else pre_experts(s, sc)
                 sl = slots if self.resident else lk.ops.to_gpu(slots)
                 if self.basic:
                     y = F.mn5_moe_down_f16_gpu(F.mn5_moe_up_f16_gpu(z, pool, sl), pool, sl, wts)
@@ -901,16 +913,27 @@ class Mn5:
             self._compile("start2", start2, [lk.TensorType(lk.f32, [3, T, 3072]), pos_t] + st_types(blocks))
         for i in moe:
             mix_i, ffn_i, sti = parts[i]
-            self._compile(("mix", i), lambda s, pos, *st, mix_i=mix_i: mix_i(s, pos, st), [self._streams_t(), pos_t] + sti)
+            if self.mix_shared:  # (s, sc, pos, st) -> (s, shared, z); see __init__
+                self._compile(("mix", i), lambda s, sc, pos, *st, mix_i=mix_i: mix_i(s, pos, st, sc),
+                              [self._streams_t(), lk.TensorType(lk.f16, [T, 3072]), pos_t] + sti)
+            else:
+                self._compile(("mix", i), lambda s, pos, *st, mix_i=mix_i: mix_i(s, pos, st),
+                              [self._streams_t(), pos_t] + sti)
             blocks, nxt = run_from(i + 1)
             self._absorb[("ffn", i)] = blocks
-
-            def ffn_seg(s, sc, slots, wts, pool, eids, pos, *flat, ffn_i=ffn_i, blocks=blocks, nxt=nxt):
-                return tail(ffn_i(s, sc, slots, wts, pool, eids), pos, grouped(blocks, flat), blocks, nxt)
-            self._compile(("ffn", i), ffn_seg, [
-                self._streams_t(), lk.TensorType(lk.f16, [T, 3072]), lk.TensorType(lk.i32, [T, 10]),
-                lk.TensorType(lk.f32, [T, 10]), lk.TensorType(lk.u8, [self.cache.n, FOLD.SLOT]),
-                lk.TensorType(lk.i32, [T, 10]), pos_t] + st_types(blocks))
+            rest = [lk.TensorType(lk.i32, [T, 10]), lk.TensorType(lk.f32, [T, 10]),
+                    lk.TensorType(lk.u8, [self.cache.n, FOLD.SLOT]), lk.TensorType(lk.i32, [T, 10]), pos_t]
+            if self.mix_shared:
+                def ffn_seg(s, shared, z, slots, wts, pool, eids, pos, *flat, ffn_i=ffn_i, blocks=blocks, nxt=nxt):
+                    return tail(ffn_i(s, None, slots, wts, pool, eids, pre=(shared, z)), pos, grouped(blocks, flat),
+                                blocks, nxt)
+                self._compile(("ffn", i), ffn_seg, [self._streams_t(), lk.TensorType(lk.f16, [T, 3072]),
+                                                   lk.TensorType(lk.f16, [T, 768])] + rest + st_types(blocks))
+            else:
+                def ffn_seg(s, sc, slots, wts, pool, eids, pos, *flat, ffn_i=ffn_i, blocks=blocks, nxt=nxt):
+                    return tail(ffn_i(s, sc, slots, wts, pool, eids), pos, grouped(blocks, flat), blocks, nxt)
+                self._compile(("ffn", i), ffn_seg, [self._streams_t(), lk.TensorType(lk.f16, [T, 3072])] + rest
+                              + st_types(blocks))
 
     # --- running -------------------------------------------------------------------------------------------------------
     def _segment_resident(self, parts):
@@ -974,10 +997,16 @@ class Mn5:
             slots, pending = self.cache.begin(mi, ids_t.numpy())
             if pred:
                 self.cache.prefetch(mi + 1, pred[0].numpy(), pred[1].numpy() if len(pred) > 1 else None)
-            s = self._exe[("mix", i)](s, p, *self.state[i])  # releases the GIL: the reads progress meanwhile
-            self.cache.finish(pending)
-            out = self._exe[("ffn", i)](s, sc, lk.from_numpy(slots), wts, self.cache.pool, ids_t, p,
-                                         *self._states(("ffn", i)))
+            if self.mix_shared:
+                s, shared, z = self._exe[("mix", i)](s, sc, p, *self.state[i])
+                self.cache.finish(pending)
+                out = self._exe[("ffn", i)](s, shared, z, lk.from_numpy(slots), wts, self.cache.pool, ids_t, p,
+                                             *self._states(("ffn", i)))
+            else:
+                s = self._exe[("mix", i)](s, p, *self.state[i])  # releases the GIL: the reads progress meanwhile
+                self.cache.finish(pending)
+                out = self._exe[("ffn", i)](s, sc, lk.from_numpy(slots), wts, self.cache.pool, ids_t, p,
+                                             *self._states(("ffn", i)))
             if isinstance(out, (tuple, list)):
                 s, ids_t, wts, sc, *pred = out
         return out.numpy()
@@ -1007,10 +1036,13 @@ class Mn5:
             slots, pending = self.cache.begin(mi, np.concatenate(eids))
             if len(outs[0]) > 4:  # predicted ids of the next MoE block
                 self.cache.prefetch(mi + 1, np.concatenate([o[4].numpy() for o in outs]))
-            mixed = [self._exe[("mix", i)](o[0], p, *self.state[i]) for o, p in zip(outs, ps)]
+            if self.mix_shared:  # mixed = (s, shared, z) per chunk
+                mixed = [self._exe[("mix", i)](o[0], o[3], p, *self.state[i]) for o, p in zip(outs, ps)]
+            else:
+                mixed = [(self._exe[("mix", i)](o[0], p, *self.state[i]), o[3]) for o, p in zip(outs, ps)]
             self.cache.finish(pending)
             cut = np.cumsum([len(e) for e in eids])[:-1]
-            outs = [self._exe[("ffn", i)](sm, o[3], lk.from_numpy(np.ascontiguousarray(sl)), o[2], self.cache.pool,
+            outs = [self._exe[("ffn", i)](*sm, lk.from_numpy(np.ascontiguousarray(sl)), o[2], self.cache.pool,
                                            o[1], p, *self._states(("ffn", i)))
                     for o, sm, p, sl in zip(outs, mixed, ps, np.split(slots, cut))]
         return outs[-1].numpy()

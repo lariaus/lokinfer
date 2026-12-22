@@ -39,7 +39,7 @@ def _sha256(p: Path) -> str:
     return h.hexdigest()
 
 
-def export(out: Path | None = None, capacity: int | None = None) -> Path:
+def export(out: Path | None = None, capacity: int | None = None, mix_shared: bool = True) -> Path:
     import numpy as np
 
     from lokinfer.text import convert_tokenizer_gguf
@@ -58,10 +58,11 @@ def export(out: Path | None = None, capacity: int | None = None) -> Path:
     convert_tokenizer_gguf(meta, out / "tokenizer.lktok")
     (out / "chat_template.jinja").write_text(meta["tokenizer.chat_template"])
     e2e = json.loads(P.E2E_OPTIONS.read_text())
-    if capacity is None:
-        capacity = int(e2e.get("mac-gpu", {}).get("ctx.size", 4096))
+    if capacity is None:  # the E2E scenarios' n_ctx (prompt-xl 8192 + 128 + margin), not the tests' ctx.size 4096:
+        # a 4096 export refuses prompt-xl ("the context holds 4096"); 12-22 an A/B ran a 4096 export by mistake
+        capacity = max(int(e2e.get("mac-gpu", {}).get("ctx.size", 4096)), 8448)
 
-    m = M.Mn5(capacity=capacity, export=True)
+    m = M.Mn5(capacity=capacity, export=True, mix_shared=mix_shared)
     try:
         names = {m._entry_name(k): k for k in m._exe}
         ranges = X.FileRanges(m.sd)
@@ -130,6 +131,10 @@ def export(out: Path | None = None, capacity: int | None = None) -> Path:
                 # 12-22: decode submits the less confident SSD prefetches after the block's demand reads (fMoE-style
                 # demand first; expert_cache.pf_defer_rank)
                 "pf_defer": True,
+                # 12-22: each MoE block's mixer also runs the shared expert + latent_down (model.py mix_shared):
+                # mix_i (s, sc, pos, st) -> (s, shared f16[T, 3072], z f16[T, 768]); ffn_i takes (s, shared, z, slots,
+                # ...). That GPU work runs while the host waits for the block's experts; same kernels, same bits
+                "mix_shared": bool(mix_shared),
                 "expert_cache": {
                     "file": str((FOLD.ROOT / "experts.bin").resolve()),
                     "slot_bytes": FOLD.SLOT,
@@ -202,5 +207,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("out", nargs="?")
     ap.add_argument("--capacity", type=int)
+    ap.add_argument("--no-mix-shared", action="store_true", help="the previous graph split (A/B)")
     a = ap.parse_args()
-    print(export(Path(a.out) if a.out else None, a.capacity))
+    print(export(Path(a.out) if a.out else None, a.capacity, not a.no_mix_shared))
