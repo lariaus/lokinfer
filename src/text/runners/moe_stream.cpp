@@ -3,6 +3,7 @@
 #include "moe_stream.h"
 
 #include <fcntl.h>
+#include <mach/mach.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
@@ -14,6 +15,16 @@
 namespace lk::text {
 
 namespace {
+// Memory macOS can hand out now without paging: free + inactive + purgeable pages (free alone understates it: the OS
+// reclaims inactive / purgeable pages on demand). 0 when unknown.
+double availableGb() {
+  vm_statistics64_data_t v{};
+  mach_msg_type_number_t n = HOST_VM_INFO64_COUNT;
+  if (host_statistics64(mach_host_self(), HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&v), &n) != KERN_SUCCESS)
+    return 0;
+  const double page = static_cast<double>(vm_page_size);
+  return (static_cast<double>(v.free_count) + v.inactive_count + v.purgeable_count) * page / 1e9;
+}
 uint64_t nowNs() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
 rt::TensorView hostView(void* data, DType dt, std::vector<int64_t> shape) {
@@ -92,6 +103,8 @@ ExpertCache::ExpertCache(const std::string& file, size_t slotBytes, int nExperts
     }
     l2_ = static_cast<uint8_t*>(p);
   }
+  st_.gpuSlots = n_;
+  st_.hostSlots = nHost_;
   for (int s = n_ - 1; s >= 0; --s) free_.push_back(s);
   for (int s = nHost_ - 1; s >= 0; --s) free2_.push_back(s);
   for (int i = 0; i < std::max(1, o_.readers); ++i) threads_.emplace_back([this] { readerLoop(q_, qcv_); });
@@ -483,8 +496,18 @@ Expected<std::unique_ptr<MoeStreamRunner>> MoeStreamRunner::create(const json::V
   double gpuGb = gbKnob("gpu_cache_gb", "LOKINFER_MN5_GPU_GB", 0.0);
   if (gpuGb <= 0) gpuGb = ec["gpu_budget_gb"].asDouble(11.0) - ec["other_gb"].asDouble(0.6) - trunkGb;
   const int nSlots = std::max(64, static_cast<int>(static_cast<int64_t>(gpuGb * 1e9) / static_cast<int64_t>(slot)));
-  const int nHost = static_cast<int>(static_cast<int64_t>(gbKnob("host_gb", "LOKINFER_MN5_HOST_GB", 6.0) * 1e9) /
-                                     static_cast<int64_t>(slot));
+  // host_gb: the host level's size, or with host_auto its cap: min(cap, available now - the GPU pool - headroom), so
+  // a busy machine gets a smaller level instead of paging (12-22 A/B 12-14: 6 -> 11 GB = TPOT -25 %, no swap-outs on
+  // an idle 32 GB Mac). LOKINFER_MN5_HOST_GB forces a size.
+  double hostGb = gbKnob("host_gb", "LOKINFER_MN5_HOST_GB", 6.0);
+  if (!std::getenv("LOKINFER_MN5_HOST_GB") && ec["host_auto"].kind == json::Value::Kind::Bool && ec["host_auto"].boolean) {
+    const double avail = availableGb();
+    if (avail > 0)
+      hostGb = std::clamp(avail - static_cast<double>(nSlots) * static_cast<double>(slot) / 1e9 -
+                              ec["host_headroom_gb"].asDouble(4.0),
+                          std::min(ec["host_min_gb"].asDouble(2.0), hostGb), hostGb);
+  }
+  const int nHost = static_cast<int>(static_cast<int64_t>(hostGb * 1e9) / static_cast<int64_t>(slot));
   ExpertCache::Options o;
   o.readers = static_cast<int>(ec["readers"].asInt(4));
   // A/B knobs: the manifest's expert_cache values, overridden by the environment (LOKINFER_MN5_PF_VOTES, ..._PF_SSD_RANK)

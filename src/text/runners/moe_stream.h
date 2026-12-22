@@ -44,7 +44,8 @@ using JobRef = std::shared_ptr<ExpertJob>;
 struct MoeStreamStats {
   int64_t hits = 0, misses = 0, hostHits = 0, ssdLoads = 0, hostLoads = 0, pfReads = 0, pfUsed = 0, pfWasted = 0;
   int64_t pfSkipped = 0;  // pf_ssd_rank: SSD prefetches not made
-  int64_t pfCancelled = 0;  // pf_cancel: queued SSD prefetches dropped once the block's real experts were known
+  int64_t pfCancelled = 0;
+  int64_t gpuSlots = 0, hostSlots = 0;  // the two levels' sizes (host_auto picks the host one at load)  // pf_cancel: queued SSD prefetches dropped once the block's real experts were known
   int64_t forwards = 0, graphCalls = 0;
   uint64_t waitNs = 0, beginNs = 0, graphNs = 0;  // read wait (finish), cache bookkeeping, graph calls
   // the prefill share (forward calls of > 1 row) of the totals above

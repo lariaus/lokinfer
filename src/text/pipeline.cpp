@@ -246,13 +246,19 @@ std::string TextModel::runnerStatsJson(bool reset) const {
                 "\"pf_reads\": %lld, \"pf_used\": %lld, \"pf_wasted\": %lld, \"forwards\": %lld, \"graph_calls\": %lld, "
                 "\"wait_ms\": %.3f, \"cache_ms\": %.3f, \"graph_ms\": %.3f, \"prefill_wait_ms\": %.3f, "
                 "\"prefill_graph_ms\": %.3f, \"prefill_ms\": %.3f, \"prefill_ssd_loads\": %lld, \"prefill_host_loads\": %lld, "
-                "\"pf_skipped\": %lld, \"pf_cancelled\": %lld}",
+                "\"pf_skipped\": %lld, \"pf_cancelled\": %lld, \"gpu_slots\": %lld, \"host_slots\": %lld}",
                 (long long)s.hits, (long long)s.misses, (long long)s.hostHits, (long long)s.ssdLoads,
                 (long long)s.hostLoads, (long long)s.pfReads, (long long)s.pfUsed, (long long)s.pfWasted,
                 (long long)s.forwards, (long long)s.graphCalls, s.waitNs / 1e6, s.beginNs / 1e6, s.graphNs / 1e6,
                 s.prefillWaitNs / 1e6, s.prefillGraphNs / 1e6, s.prefillNs / 1e6, (long long)s.prefillSsdLoads,
-                (long long)s.prefillHostLoads, (long long)s.pfSkipped, (long long)s.pfCancelled);
-  if (reset) s = MoeStreamStats{};
+                (long long)s.prefillHostLoads, (long long)s.pfSkipped, (long long)s.pfCancelled,
+                (long long)s.gpuSlots, (long long)s.hostSlots);
+  if (reset) {
+    const int64_t g = s.gpuSlots, h = s.hostSlots;
+    s = MoeStreamStats{};
+    s.gpuSlots = g;
+    s.hostSlots = h;
+  }
   return buf;
 }
 const audio::AudioSpec* TextModel::audioSpec() const { return impl_->audio ? &impl_->audio->spec : nullptr; }

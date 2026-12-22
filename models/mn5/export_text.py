@@ -127,7 +127,12 @@ def export(out: Path | None = None, capacity: int | None = None) -> Path:
                     "readers": M.READERS,
                     "gpu_budget_gb": M.GPU_BUDGET_GB,
                     "other_gb": M.OTHER_GB,
-                    "host_gb": M.HOST_GB,
+                    # host level: cap 11 GB, sized at load to what the machine has free (minus the GPU pool and 4 GB
+                    # headroom): 12-22 A/B 12-14 (cooled, 2 rounds, same tokens), 6 -> 11 GB = TPOT 58-59 -> 42.2-42.8
+                    # ms (-28 %), decode SSD reads ~35 / token (llama.cpp 46), TTFT unchanged, no swap-outs
+                    "host_gb": 11.0,
+                    "host_auto": True,
+                    "host_headroom_gb": 4.0,
                     # Fix B (MN5 L3, 12-21 A/B 6, cooled, 2 rounds, same tokens): a prefill prefetch only reads experts
                     # >= 3 rows predict: TTFT -7.3 / -7.7 %, TPOT -1.3 / -0.6 %, prefill reads 27.9 -> 25.6 GB
                     "pf_votes": 3,
