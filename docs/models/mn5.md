@@ -77,6 +77,8 @@ pi's `models.json`: `"reasoning": true`, `"contextWindow": 131072` (docs/server.
 | 2k-token turn over a 33k conversation: wait / decode | 6.6 s / 32 tok/s | 15.7 s / 8.7 tok/s |
 | pi task "fix a bug" (median of 3, all solved) | 26.9 s | 49.9 s |
 | pi task "add a function + tests" | 32.6 s | 66.7 s |
+| decode inside those pi tasks (every request) | 54 ms / token = 18.5 tok/s | 123 ms / token = 8.1 tok/s |
+| pi's first prompt (~1,400 tokens) | 5.6 s | 10.2-11.7 s |
 
 ## Correctness
 

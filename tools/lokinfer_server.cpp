@@ -86,7 +86,7 @@ const char* kUsage = R"(usage: lokinfer-server (--model DIR|ID | --mock [SCRIPT.
   --poll-ms MS           disconnect check interval for open requests (default 2)
   --mock-token-ms MS     override the script's per-token delay
   --mock-prefill-us US   override the script's per-prompt-token prefill delay
-  --verbose              one log line per request on stderr
+  --verbose              (default) one timing line per request on stderr
 )";
 
 [[noreturn]] void usageError(const std::string& msg) {
@@ -239,14 +239,18 @@ struct Server {
     done = job.done;
   }
 
+  // One line per request on stderr, like llama-server's timing lines: prefill rate over the uncached prompt tokens,
+  // decode ms per token and tok/s. Always on (--verbose is accepted for older command lines).
   void log(const Job& job, const char* kind) {
-    if (!args.verbose) return;
+    const Usage& u = job.usage;
+    const int pn = u.promptTokens - u.cachedTokens, dn = u.completionTokens;
     std::fprintf(stderr,
-                 "[lokinfer-server] %s slot=%d prompt=%d cached=%d completion=%d finish=%s%s queue=%.1fms prefill=%.1fms "
-                 "decode=%.1fms\n",
-                 kind, job.slot, job.usage.promptTokens, job.usage.cachedTokens, job.usage.completionTokens,
-                 finishReasonName(job.finish), job.cancelled ? " (cancelled)" : job.error ? " (error)" : "",
-                 job.usage.queueMs, job.usage.promptMs, job.usage.predictedMs);
+                 "[lokinfer-server] %s slot=%d prompt=%d cached=%d completion=%d finish=%s%s queue=%.0fms | "
+                 "prefill %.0f ms, %.1f tok/s | decode %.0f ms, %.1f ms/tok, %.1f tok/s\n",
+                 kind, job.slot, u.promptTokens, u.cachedTokens, dn, finishReasonName(job.finish),
+                 job.cancelled ? " (cancelled)" : job.error ? " (error)" : "", u.queueMs, u.promptMs,
+                 u.promptMs > 0 ? 1000.0 * pn / u.promptMs : 0.0, u.predictedMs, dn > 0 ? u.predictedMs / dn : 0.0,
+                 u.predictedMs > 0 ? 1000.0 * dn / u.predictedMs : 0.0);
   }
 
   void chat(const httplib::Request& req, httplib::Response& res) {

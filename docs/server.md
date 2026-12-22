@@ -71,7 +71,7 @@ A model is servable when its folder has these; the per-family checklist is in
 ## 3. Run
 
 ```sh
-build-server/lokinfer-server --model gemma-4-26b-a4b-it-qat-q4_0 --ctx-size 32768 --slots 2 --port 8080 --verbose
+build-server/lokinfer-server --model gemma-4-26b-a4b-it-qat-q4_0 --ctx-size 32768 --slots 2 --port 8080
 build-server/lokinfer-server --mock tests/data/server/pi_loop.json --port 8080      # no GPU: a scripted model
 ```
 
@@ -96,7 +96,7 @@ requests are cancelled, the slots are drained on the engine thread, the process 
 | `--reasoning-key KEY` | field name of the thinking text in deltas / messages: `reasoning_content` (default, llama-server's) or `reasoning` |
 | `--poll-ms MS` | how often open requests check for a client disconnect (2) |
 | `--mock-token-ms MS`, `--mock-prefill-us US` | mock only: override the script's per-token delay / per-prompt-token prefill delay |
-| `--verbose` | one log line per request on stderr: slot, prompt / cached / completion tokens, finish, queue / prefill / decode ms |
+| `--verbose` | accepted, now the default: one line per request on stderr (slot, prompt / cached / completion tokens, finish, queue ms, prefill ms + tok/s over the uncached tokens, decode ms + ms / token + tok/s; like llama-server's timing lines) |
 
 Environment: `LOKINFER_SERVER_TRACE=FILE` writes one JSON line per scheduler round (decode slots, decode ms, prefill
 slot, chunk cap, prefill ms), for profiling the scheduler. The usual runtime variables (`LOKINFER_METALLIB`,
@@ -191,7 +191,7 @@ pi --provider lokinfer --model gemma-4-26b-a4b-it-qat-q4_0 --mode json -p "run t
 - `contextWindow` must not exceed `--ctx-size` (pi compacts its context from it); `maxTokens` caps each reply.
 - `reasoning: false` = thinking off (the server default). With `reasoning: true` pi sends a reasoning effort; thinking
   on is enabled per request through `chat_template_kwargs` by clients that send it.
-- pi resends the whole conversation each turn: the slot's KV is reused (watch `cached` in `--verbose`).
+- pi resends the whole conversation each turn: the slot's KV is reused (watch `cached` in the per-request log line).
 - In scripts: run pi with stdin from `/dev/null` (with a non-TTY stdin it waits to read a prompt from it), and use
   `PI_CODING_AGENT_DIR` for a throwaway config. The automated pi tests: section 7.
 - Result on the 26B (S6): a real coding session (find and fix a bug, add a function and its test) completed with
@@ -313,6 +313,10 @@ splits at near-ties), so compare wall time per solved task with the turns next t
 
 MN5 (mn5-mxfp4-128k, both servers on the model's recommended sampling, 2026-12-22, 3 rounds, 12 / 12 solved):
 fix-median 26.9 s vs llama-server 49.9 s, add-function 32.6 vs 66.7 s (same median turns and output tokens).
+Decode inside pi (every request's timing line, 2026-12-22 12:42 rerun, lokinfer 24.0 / 33.1 s): lokinfer 54 ms / token
+(18.5 tok/s) over 30 requests, llama-server 123 ms / token (8.1 tok/s) over 31; the first ~1,400-token prompt 5.6 s vs
+10.2-11.7 s. Slower than the depth benchmark's 27-35 tok/s: pi's turns are short and switch between reading code and
+writing, so more experts come from the SSD.
 
 ### 6.5 Known limits and open items
 
@@ -364,7 +368,7 @@ model (reads a file, answers, later turns reuse the slot). The reference worker 
   connection; otherwise the next request fails after it was sent and a naive retry runs it twice on the server.
 - A server bench must check for resent requests and for cached tokens on "cold" turns.
 - Two-clients prefill cost is ~2x one client's cold TTFT on every engine: the documents prefill one after the other.
-- `--verbose` and `/lk/stats` are the first things to look at for slot reuse problems (`cached` per request, per-slot
+- The per-request log line and `/lk/stats` are the first things to look at for slot reuse problems (`cached` per request, per-slot
   cached tokens and users).
 - Prompt-cache rule: "warm = keeps >= 90 % of the slot" (llama.cpp's idea) wrongly took another agent's slot when a
   long shared system prompt dominated a first turn; warm is "the new prompt continues the slot's last prompt".

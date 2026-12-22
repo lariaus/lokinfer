@@ -290,3 +290,8 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
   heapsort per token (262k ids) was 45 % of MN5's sampled decode. min_p now filters on the logits before any sort.
 - New benches: bench/server/depth.py (speed at context depth, llama-bench -d convention through the HTTP endpoints) and
   bench/server/pi_task.py (pi's real coding traffic against each server). docs/server.md 6.5a / 6.5b.
+- 12:47: the per-request log line is now always on (was `--verbose` only) and carries rates like llama-server's
+  timing lines: prefill ms + tok/s over the uncached tokens, decode ms / token + tok/s. Without it pi hides the
+  server's `timings` and the decode speed inside a real agent session could not be read. First reading (MN5, pi tasks):
+  54 ms / token (18.5 tok/s) vs llama-server 123 ms (8.1); lower than the depth bench's 27-35 tok/s because pi's turns
+  are short and alternate reading and writing code, so more experts come from the SSD.
