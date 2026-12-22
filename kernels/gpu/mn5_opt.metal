@@ -292,6 +292,28 @@ kernel void lk_mn5_moe_down_dec(const device half* h [[buffer(0)]], const device
   if (lane == 0) y[size_t(t) * MN5O_LAT + j] = acc;
 }
 
+// down partial per (t, k), unweighted: ys[t, k, j] = down_{slot[t, k]}[j] . h[t, k]; then lk_mn5_moe_combine sums
+// wts[t, k] ys[t, k] in k order. Grid (768 / 8, T * 10), 256 threads, one row per simdgroup. The per-expert sums make
+// a split of the experts over two dispatches exact (12-22, the reordered-experts plan); 10x the threadgroups of
+// lk_mn5_moe_down_dec (96 at T = 1).
+kernel void lk_mn5_moe_down_part_dec(const device half* h [[buffer(0)]], const device uchar* pool [[buffer(1)]],
+                                     const device int* slots [[buffer(2)]], device float* ys [[buffer(3)]],
+                                     uint2 tg [[threadgroup_position_in_grid]], uint sg [[simdgroup_index_in_threadgroup]],
+                                     uint lane [[thread_index_in_simdgroup]]) {
+  const uint tk = tg.y, j = tg.x * 8 + sg;
+  const device uchar* slot = pool + ulong(slots[tk]) * MN5O_SLOT + MN5O_UPQ + MN5O_UPS;
+  const device half* x = h + size_t(tk) * MN5O_FF;
+  float part = 0.0f;
+  for (uint i = 0; i < 8; ++i) {
+    const uint hb = lane + 32 * i;
+    const uint2 q = *reinterpret_cast<const device uint2*>(slot + size_t(j) * (MN5O_FF / 2) + hb * 8);
+    const float sc = lk_mn5_e8m0(slot[MN5O_DNQ + size_t(j) * (MN5O_FF / 32) + hb / 2]);
+    part += sc * lk_mn5_hb_dot(q, x + hb * 16);
+  }
+  part = simd_sum(part);
+  if (lane == 0) ys[size_t(tk) * MN5O_LAT + j] = part;
+}
+
 // ---- routed experts, many tokens (prefill): rows grouped by expert ---------------------------------------------------
 // map: the T * 10 routed rows -> per expert count (threadgroup atomics: a row's rank inside its expert is arbitrary,
 // every row's result is independent of its tile neighbours, so outputs are deterministic), exclusive prefix sum,
