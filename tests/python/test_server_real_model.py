@@ -30,6 +30,11 @@ pytestmark = [pytest.mark.local_only,
               pytest.mark.skipif(server_binary() is None, reason="lokinfer-server is not built")]
 
 OSL = 48
+# a template with reasoning-effort levels and no thinking-off (Mistral 5 Nano: low / high / max, manifest
+# reasoning_effort_map): it always thinks first, so tool turns run at effort low with room for the thoughts
+_MAN = json.loads((MODEL_DIR / "manifest.json").read_text()) if (MODEL_DIR / "manifest.json").exists() else {}
+EFFORT_LEVELS = bool(_MAN.get("reasoning_effort_map"))
+TOOL_TOKENS = 1024 if EFFORT_LEVELS else 128
 # a continuation re-renders the previous generation prompt's tail differently: Llama 3 1 id, Gemma 4 with thinking off
 # 4 (the prefilled empty thought block <|channel>thought\n<channel|> is not part of the assistant turn in history); the
 # engine's warm rule allows the same (EngineOptions::warmTailIds)
@@ -268,9 +273,9 @@ TOOLS = [{"type": "function", "function": {
 
 
 def test_tool_call_round_trip(srv):
-    kw = {"date_string": "26 Jul 2024"}
+    kw = {"date_string": "26 Jul 2024"} | ({"reasoning_effort": "low"} if EFFORT_LEVELS else {})
     msgs = [{"role": "user", "content": "What is the weather in Paris right now?"}]
-    st, r, _ = srv.chat(body(msgs, kw, tools=TOOLS, temperature=0, max_tokens=128))
+    st, r, _ = srv.chat(body(msgs, kw, tools=TOOLS, temperature=0, max_tokens=TOOL_TOKENS))
     assert st == 200, r
     ch = r["choices"][0]
     assert ch["finish_reason"] == "tool_calls", ch
@@ -281,7 +286,7 @@ def test_tool_call_round_trip(srv):
     # the same reply streamed: the call arrives whole (Option B), same name / arguments
     c = srv.conn(timeout=600)
     c.request("POST", "/v1/chat/completions",
-              body=json.dumps(body(msgs, kw, tools=TOOLS, temperature=0, max_tokens=128, stream=True)),
+              body=json.dumps(body(msgs, kw, tools=TOOLS, temperature=0, max_tokens=TOOL_TOKENS, stream=True)),
               headers={"Content-Type": "application/json"})
     resp = c.getresponse()
     name, sargs, finish, deltas = "", "", None, []
@@ -304,7 +309,7 @@ def test_tool_call_round_trip(srv):
     # the tool result goes back; the model answers in text
     msgs2 = msgs + [ch["message"], {"role": "tool", "tool_call_id": calls[0]["id"],
                                     "content": json.dumps({"city": args.get("city", "Paris"), "temp_c": 21})}]
-    st, r2, _ = srv.chat(body(msgs2, kw, tools=TOOLS, temperature=0, max_tokens=64))
+    st, r2, _ = srv.chat(body(msgs2, kw, tools=TOOLS, temperature=0, max_tokens=TOOL_TOKENS))
     assert st == 200, r2
     # the template took the result (role tool -> ipython); a 1B model may answer or call again: the protocol is judged
     c2 = r2["choices"][0]
@@ -324,6 +329,14 @@ def test_thinking_honored_via_chat_template_kwargs(srv):
     man = json.loads((MODEL_DIR / "manifest.json").read_text())
     if not man.get("reasoning"):
         pytest.skip("not a reasoning model")
+    if EFFORT_LEVELS:  # always thinks: reasoning by default, and every OpenAI effort value maps to a template level
+        msgs = [{"role": "user", "content": "Is 391 a prime number? Answer yes or no."}]
+        for effort in ("none", "medium", "xhigh", None):
+            extra = {"reasoning_effort": effort} if effort else {}
+            st, r, _ = srv.chat(body(msgs, {}, temperature=0, max_tokens=256, **extra))
+            assert st == 200, (effort, r)
+            assert r["choices"][0]["message"].get("reasoning_content"), (effort, r)
+        return
     msgs = [{"role": "user", "content": "Is 391 a prime number? Answer yes or no."}]
     st, off, _ = srv.chat(body(msgs, {}, temperature=0, max_tokens=64))
     assert st == 200 and not off["choices"][0]["message"].get("reasoning_content"), off

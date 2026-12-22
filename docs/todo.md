@@ -285,6 +285,21 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             turn; a 96k single input = a cache miss (whole conversation re-read) or a huge paste only (user 09:55: "is
             it common to have a 96k input?" -> no). User 09:56: "please research instead first" (how people bench
             speed at larger context sizes): no context bench before the research pass (agent running 09:56).
+            RESULT 11:03 (bench/server/depth.py, mn5-mxfp4-256k export, after the residency fix 53aa55b; one 2k-token
+            turn + 128 tokens out at each depth; llama-server same GGUF, moe-cache 10 GB, capped at 32k: its fill runs
+            ~110 tok/s):
+              depth | lokinfer TTFT / TPOT        | llama.cpp TTFT / TPOT
+              0     | 6.5 s / 28.6 ms (35 tok/s)  | 12.9 s / 120.6 ms (8.3 tok/s)
+              4k    | 6.5 s / 55.4 ms (18 tok/s)  | 15.4 s / 120.7 ms (8.3)
+              8k    | 6.5 s / 28.5 ms (35 tok/s)  | 13.5 s / 118.7 ms (8.4)
+              17k   | 6.3 s / 60.1 ms (17 tok/s)  | 20.0 s / 116.7 ms (8.6)
+              33k   | 6.6 s / 31.2 ms (32 tok/s)  | 15.7 s / 114.4 ms (8.7)
+              65k   | 6.1 s / 32.0 ms (31 tok/s)  | -
+              131k  | 6.3 s / 33.1 ms (30 tok/s)  | -
+              229k  | 6.1 s / 36.9 ms (27 tok/s)  | -
+            cold re-read (cache miss, 1 token out): 35k = 74 s, 133k = 318 s. The 55-60 ms rows = the L3.9 bimodal
+            decode (turn-to-turn, not depth). Depth costs ~nothing up to 229k; the real cost of a big window is a cache
+            miss (server restart / switching pi sessions on the single slot): ~5 min at 128k, ~9 min at 229k.
             09:59 research done, METHOD DECIDED (user: "decide the best way to bench and get meaningful numbers"):
             llama-bench depth convention (-d: context filled untimed, then the timed run; labels pp2048 @ dD / tg128 @
             dD; maintainers' sweep 0 / 4k / 8k / 16k / 32k, llama.cpp discussion 16578, PR 13096) through both servers'
