@@ -152,6 +152,18 @@ measured like a kernel, on both engines, per scenario:
   another output's alloc: commit + wait + memcpy). Both now stay async (the sync is skipped when no CPU kernel
   follows it; the output is copied on the GPU in the same buffer). The tell in the buffer times: a gap of the
   host's wake-up size (~0.15 ms on M2 Max) before a buffer that was 'already queued'.
+- **On an SSD-backed expert cache, an SSD read is the scarce resource; a RAM copy is cheap.** Split the expert wait by
+  kind (demand SSD read / prefetch still in flight / host copy / copies the waiting thread runs itself) before
+  choosing a lever. MN5 decode: 15.9 ms / token = 7.0 SSD demand + 1.45 prefetch in flight + 7.4 copies run by the
+  main thread. Measured on MN5 (2026-12-22):
+  - an inclusive host level (a host hit keeps its copy, so the next GPU eviction skips its demotion copy): -57 %
+    demotions in a trace sim and in the run, but the duplicates cost capacity: +37 % SSD reads, TPOT +23 %. Most
+    demotions already ran on copier threads, off the critical path;
+  - the waiting thread may run queued copies, but not while the job it waits for is already running elsewhere
+    (a ~0.23 ms copy there delays its reaction): TPOT -2.2 %;
+  - one 3.34 MB F_NOCACHE read takes 0.89 ms alone at queue depth 1, the same split into 2-8 parallel chunks (the
+    controller already spreads it), and 1.83 ms with 3 other reads in flight: demand latency is set by the reads
+    around it, so every wasted prefetch read slows the demand reads in flight.
 - **Eviction policy is not the lever; capacity and pollution are.** Replay a real session trace
   (bench/models/mn5_trace.py + mn5_cache_sim.py --trace) before building a policy. LRU, llama.cpp's ClassLRU
   (frequency classes) and prefill bypass were within 0.2 pt of decode hits at every size; capacity moved it 64 -> 94 %.

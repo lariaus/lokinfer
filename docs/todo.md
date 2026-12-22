@@ -212,6 +212,14 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
               start the demand reads from the PREDICTED ids before the readback (speculative begin), raise
               prediction recall, GPU-side slot table so all-hit blocks skip the host. Search online first: MoE
               expert prefetch recall (Pre-gated MoE, ProMoE, HOBBIT), llama.cpp moe cache prefetch.
+              06:12 split (helped_ms): 15.9 ms = SSD demand 7.0 + prefetch in flight 1.45 + main-thread copies 7.4.
+              [x] keep_host (host hit keeps its copy, no demotion): REJECTED 06:17, TPOT +23 % (+37 % SSD reads).
+              [x] waiter_help 3 (don't help while the awaited job already runs): TPOT -2.2 %, default (06:29, ca1a3c2).
+              [x] split one SSD read into parallel chunks: no gain (0.89 vs 0.86-0.95 ms); 3 busy readers -> 1.83 ms.
+              [ ] next: demand reads first / fewer wasted prefetch reads (39 % wasted, they slow demand reads 2x).
+                  Search online first: fMoE (pause prefetch on miss), SP-MoE cutoff, PreScope cost model.
+                  [~] pf_defer: decode host-level prefetches at once, SSD prefetches only after the block's demand
+                      reads landed (fMoE-style demand first). In-process ABBA running.
           [x] round-to-round TTFT swing (05:05): SSD stalls (sustained-read test: 6.7 GB/s, one 2.8 GB/s second), not code.
           Search online first: n/a (harness config bug, found by reproducing through the worker protocol).
 - [ ] 4. THEN (user 22:08): once L3 is done and TTFT / TPOT completely crush llama.cpp -> switch to the MN5 server work

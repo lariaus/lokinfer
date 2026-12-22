@@ -1047,3 +1047,38 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
   default (never worse; tokens identical); unit 148 / 148, Llama 1B pipeline tests 9 / 9 (pipelined == synchronous),
   speech 7 / 7 runnable (15 need `transformers`, missing from the worktree venv). Next lever = the expert wait itself
   (~11-15 ms / token): demand misses on the critical path after the readback.
+- 06:12 where the expert wait goes (gate 1024 tokens, new helped_ms stat: time the waiting main thread spends
+  running queued copy tasks): per token 15.9 ms = SSD demand 7.0 + SSD prefetch still in flight 1.45 + copies run
+  by the main thread 7.4 (32.4k tasks, ~0.23 ms each with the GPU busy vs 0.06-0.09 ms for a 3.34 MB memcpy idle);
+  host waits ~0. The copies: the two levels are exclusive, so every GPU eviction first demotes its expert to the host
+  level and every host hit moves it out. Expert bytes are read-only, so the demotion is often redundant (exclusive
+  caches pay this; the inclusive alternative pays capacity). Two-level trace sim (session trace, GPU 1480 + host
+  3291 slots, cold prefill, no prefetch), per decode token: exclusive ssd 27.2 + host 73.7 + demotions 100.9 =
+  174.7 copies; keep_host (a host hit keeps its copy, an eviction with a valid host copy is a relink, no copy)
+  ssd 39.7 + host 61.2 + demotions 43.5 (relinks 57.4) = 104.7 copies: -70 copies (~-40 %) for +12.5 SSD reads.
+  Not obvious on paper (a copy ~0.23 ms of CPU vs an SSD read ~0.5 ms of a reader, demand reads on the critical
+  path): implemented as knob keep_host (LOKINFER_MN5_KEEP_HOST), cooled cross-process ABBA running.
+- 06:17 keep_host REJECTED (gate, cooled arms, same tokens 8310f5bc3616): TPOT 52.22 (on) vs 42.57 (off), +23 %.
+  SSD loads 43.6k -> 59.8k (+15.8 / token, the sim said +12.5: the duplicates cost host capacity as predicted),
+  demand SSD wait 7.2 -> 14.2 s; demotions 149.6k -> 64.1k but the main thread's copy time only 7.63 -> 5.93 s: most
+  demotions run on the copier threads, off the critical path. Lesson: on this Mac an SSD read is the scarce
+  resource, a host copy is cheap; a policy that trades copies for reads loses even at 2.5 copies saved per read.
+  Removed (kept a `demotions` stat). Next: waiter_help 3 (research: fMoE pauses prefetch work on a demand miss):
+  the waiting main thread stops picking a ~0.23 ms copy while its awaited job already runs on another thread,
+  so it reacts as soon as that job lands; A/B running.
+- 06:29 waiter_help 3 ACCEPTED (mn5cpp ca1a3c2; gate, cooled arms 3 1 1 3, same tokens): TPOT 42.37 / 42.51 vs
+  43.02 / 43.79 (-2.2 %). Main-thread copy time 7.65 -> 3.12 s; the copiers now take those copies, so host waits
+  appear (1.3 s) but the main thread reacts to every finished SSD read at once. Default in the manifest.
+  SSD read latency micro-bench (one random 3.34 MB expert, F_NOCACHE, 300 reads): whole pread p50 0.89 ms
+  (3.7 GB/s at queue depth 1); split in 2 / 4 / 8 parallel chunks 0.95 / 0.91 / 0.86 ms: the controller already
+  spreads one large read; no lever. With 3 background readers busy: 1.83 ms (2x). So a demand read pays for the
+  reads around it: 39 % of prefetch reads are wasted and each one slows the demand reads in flight. Next lever =
+  fewer wasted prefetch reads / demand reads first (fMoE pauses prefetch on a miss; SP-MoE: over-prefetch delays
+  on-demand loads).
+- 06:43 pf_defer (decode: host-level prefetches at once, SSD prefetches only after the block's demand reads
+  landed; fMoE pauses prefetching on a miss). In-process ABBA (6 rounds, answer-long 256 tokens): the first 3 rounds
+  even (48.1 / 49.6 / 49.6 vs 49.5 / 49.2 / 49.5), the last 3 heat noise in both arms. Gate split (1024 tokens) says
+  why: SSD demand wait 9.68 -> 7.36 s (less contention, as the latency bench predicted) but prefetch-in-flight wait
+  4.25 -> 5.90 s (they start ~one block later); net wait -1.4 s, TPOT 43.47 vs 45.09 (not ABBA). Middle ground:
+  pf_defer_rank R keeps the R most confident SSD prefetches immediate (router top-k is argmax order); ABCCBA sweep
+  (defer all / defer rank>=3 / off) running.
