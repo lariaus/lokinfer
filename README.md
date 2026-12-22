@@ -1,125 +1,146 @@
 # lokinfer
 
-An ML inference framework for Apple silicon (macOS and iOS), on the CPU (NEON, SME2, Accelerate) and on the GPU
-(Metal 4). Its main target is the **Kokoro-82M** text-to-speech model, which it runs 1.7-3.6x faster than the
-fastest other framework tested, on every device and input length measured.
+A machine-learning inference engine for Apple silicon (macOS and iOS), written from scratch: its own IR and compiler,
+a runtime with no copies of inputs, outputs or weights, and hand-written Metal 4 GPU kernels plus NEON / SME2 CPU
+kernels. It runs language models, speech recognition and text-to-speech on the Mac and the iPhone, and serves
+language models to coding agents through an OpenAI-compatible server.
 
-- A small MLIR-style IR with a verifier, a compiler pipeline (DCE, bufferization, memory planning, hoisting of
-  weight preparation) and a runtime that runs the compiled model with no copies of inputs, outputs or weights.
-- Devices are explicit in the graph: a GPU model is GPU end to end, with Metal kernels written for it.
-- A Python layer (nanobind) to build, compile, run, save and load models; a C++ API to load and run saved models
-  in an app.
-- f32 everywhere (except Qwen3-ASR, f16 by design): results are compared with PyTorch at f32.
+Each model is ported with one goal: be faster than the fastest other engine on the same machine and the same weights
+(llama.cpp, MLX / MLX Swift, PyTorch, ExecuTorch, ONNX Runtime, Core ML, ...), with outputs checked against the
+reference implementation.
 
-Version **0.0.3** (see [Versions](#versions)).
+Version **0.0.3** (see [Versions](#versions)). Mac: M2 Max, 32 GB. iPhone: iPhone 18 Pro Max. Both on OS 27.
 
-## Performance
+## Highlights
 
-Median time of one forward pass, f32, against the fastest baseline measured on the same device (PyTorch eager /
-`torch.compile` / MPS, MLX, MLX Swift, ExecuTorch, ONNX Runtime, Core ML). Mac: M2 Max. iPhone: iPhone 18 Pro Max,
-iOS 27.
+### Mistral 5 Nano (95B MoE, MXFP4) on a 32 GB Mac: 2-4x faster than llama.cpp
 
-| Model, case | Device | lokinfer | Fastest baseline |
+A 95-billion-parameter mixture-of-experts model (512 experts, 10 active per token, ~6.7 B active parameters) whose 53.4 GB of weights do not fit
+in memory. lokinfer keeps the shared part on the GPU and streams experts from the SSD through a two-level expert
+cache. llama.cpp is the only other engine that runs it on this Mac. MLX would swap.
+Details: [docs/models/mn5.md](docs/models/mn5.md).
+
+| Same GGUF file, same Mac | lokinfer | llama.cpp |
+|---|---|---|
+| Writing speed (decode), 6 chat scenarios | **29-44 ms / token (23-34 tok/s)** | 114-121 ms / token (8-9 tok/s) |
+| Wait for the first token, 128-token prompt | **2.7 s** | 4.0 s |
+| Wait for the first token, 8,192-token prompt | **17 s** | 108 s |
+| pi coding agent, "fix a bug" task (median of 3, all solved) | **24.0 s** | 49.9 s |
+| pi coding agent, "add a function + tests" task | **33.1 s** | 66.7 s |
+| Decode inside those pi sessions (every request) | **18.5 tok/s** | 8.1 tok/s |
+| 2k-token turn on a conversation already 33k tokens long | **6.6 s, then 32 tok/s** | 15.7 s, then 8.7 tok/s |
+
+Speed barely depends on how full the context is: a 2k-token turn starts in 6.1-6.6 s from 0 to 229k cached tokens.
+
+### Gemma 4 26B-A4B (MoE, Q4_0): 1.3-1.4x faster than the fastest of llama.cpp and MLX
+
+The whole model sits on the GPU (~14.6 GB). Details: [docs/models/gemma4-26b.md](docs/models/gemma4-26b.md).
+
+| Mac GPU | lokinfer | llama.cpp | MLX |
 |---|---|---|---|
-| Kokoro-82M, 4 s sentence (59 tokens) | Mac CPU | 107 ms | 324 ms (torch.compile) |
-| | Mac GPU | 49 ms | 108 ms (MLX) |
-| | iPhone CPU | 108 ms | 289 ms (ExecuTorch XNNPACK) |
-| | iPhone GPU | 66 ms | 210 ms (MLX Swift) |
-| Kokoro-82M, 26 s paragraph (487 tokens) | Mac CPU | 641 ms | 1909 ms (torch.compile) |
-| | Mac GPU | 261 ms | 775 ms (MLX Swift) |
-| | iPhone CPU | 912 ms | 2619 ms (ExecuTorch XNNPACK) |
-| | iPhone GPU | 617 ms | 1633 ms (MLX Swift) |
-| GPT-2 124M, decode 1 token (512-token cache) | Mac CPU | 8.1 ms | 19.8 ms (torch eager) |
-| | Mac GPU | 2.0 ms | 3.2 ms (torch.compile MPS) |
-| | iPhone CPU | 5.5 ms | 8.7 ms (ExecuTorch XNNPACK) |
-| | iPhone GPU | 5.6 ms | 6.0 ms (MLX Swift) |
+| Writing speed (decode), 128-token chat | **8.9 ms / token (113 tok/s)** | 12.6 ms (79 tok/s) | 14.1 ms (71 tok/s) |
+| Writing speed, 8,192-token prompt | **10.5 ms / token (95 tok/s)** | 14.9 ms (67 tok/s) | 16.3 ms (61 tok/s) |
+| First token, 1,024-token prompt | **1.0 s** | 1.4 s | 1.4 s |
+| First token, 8,192-token prompt | **8.9 s** | 14.0 s | 11.3 s |
+| Served to pi (one client): first token cold / warm, decode | **1.41 s / 0.31 s, 9.8 ms** | 1.88 s / 0.53 s, 14.0 ms | |
 
-lokinfer is fastest in every Kokoro and GPT-2 configuration measured (16 Kokoro cases, 3 GPT-2 cases, 4 devices).
-The other models (MNIST MLP, ResNet-18, MobileNetV2, DCGAN) are at or near the fastest baseline. Every case and baseline is in
-the perf dashboard (`perf/index.html`, data in `perf/results.json`; see [docs/perf-dashboard.md](docs/perf-dashboard.md)).
+Served to pi with 1 or 2 clients, lokinfer was ahead of llama-server on 24 of 24 cells.
 
-Kokoro audio quality was checked end to end against the reference Python implementation on 225 texts (one word to
-80 s, 10 voices): same durations, and the same spectral similarity as two runs of the reference implementation
-([tests/e2e/kokoro/](tests/e2e/kokoro/README.md)). Qwen3-ASR speech-to-text was checked the same way on 50 synthesized
-texts and real recordings: lokinfer's transcripts on the Mac GPU and the iPhone GPU are identical to the reference
-Python implementation's ([docs/qwen-asr-e2e-test.md](docs/qwen-asr-e2e-test.md)).
+### Qwen3-ASR 1.7B (speech to text): #1 on every scenario, Mac and iPhone
 
-## In progress
+Audio in, text out, entirely in lokinfer (decoding, resampling, mel features, encoder, LM, the generation loop), with
+the same transcripts as the reference Python implementation. Compared with llama.cpp, mlx-audio, mlx-audio-swift,
+mlx-qwen3-asr and transcribe.cpp. Details: [docs/models/qwen3-asr.md](docs/models/qwen3-asr.md),
+[docs/speech-to-text.md](docs/speech-to-text.md).
 
-- **Qwen3-ASR-1.7B** (speech recognition, f16 on all four devices): the neural model (audio encoder, LM prefill and
-  decode with a caller-owned KV cache) runs on the Mac CPU and GPU and on the iPhone CPU and GPU, matching the
-  reference transcripts; its model tests pass on all four devices, and it is on the perf dashboard with its baselines
-  (torch, MLX, MLX Swift, llama.cpp). Phase 1 is complete (2026-11-07): lokinfer is ahead of the best baseline on all
-  four devices (geomean over the dashboard cases: Mac CPU 2.4×, Mac GPU 1.07×, iPhone CPU 2.0×, iPhone GPU 1.14×;
-  status, numbers and remaining gaps: [docs/models/qwen3-asr.md](docs/models/qwen3-asr.md)).
-- **End-to-end speech-to-text (phase 3, features complete 2026-11-15)**: audio in, text out, entirely in lokinfer
-  (WAV / PCM front end, tokenizer, generation loop, model cache, the `speech-to-text` binary, the C++ `SpeechToText`
-  API); identical transcripts to the reference Python path on the Mac and iPhone GPU, and faster end to end than
-  transformers (MPS) and mlx-audio on the Mac: [docs/speech-to-text.md](docs/speech-to-text.md). Now: the perf plan
-  [docs/impl-notes/phase3-perf-ideas.md](docs/impl-notes/phase3-perf-ideas.md).
-- **Llama 3 f16** (Llama-3.1-8B-Instruct on the Mac GPU, Llama-3.2-1B-Instruct on the iPhone GPU; forward pass with a
-  caller-owned KV cache): matches the reference greedy tokens and float64 logit bounds, and is ahead of llama.cpp,
-  MLX / MLX Swift, Core AI and torch MPS on all 16 dashboard cases: [docs/models/llama3.md](docs/models/llama3.md).
-- **Llama 3 8-bit** (MLX affine int8 checkpoints: Llama-3.1-8B-Instruct-8bit on the Mac GPU, Llama-3.2-3B-Instruct-8bit
-  on the iPhone GPU): int8 GEMV / few-row MMA / dequantizing steel and tensor-op GEMMs, a certified 8-bit LM head;
-  ahead of llama.cpp Q8_0 and MLX / MLX Swift on the dashboard cases: [docs/models/llama3-8bit.md](docs/models/llama3-8bit.md).
-- **Llama 3 4-bit** (MLX affine 4-bit checkpoints: Llama-3.1-8B-Instruct-4bit on the Mac GPU, Llama-3.2-3B-Instruct-4bit
-  on the iPhone GPU): the 8-bit kernels with a 4-bit unpack, 16-byte-per-lane GEMVs, RoPE + KV write folded into the
-  decode attention, a gate-up paired SwiGLU tensor kernel on the iPhone; ahead of the fastest baseline (llama.cpp
-  Q4_0 / MLX / MLX Swift / Core AI) on every case on both devices (Mac 8B 8 / 8, iPhone 3B 8 / 8):
-  [docs/models/llama3-4bit.md](docs/models/llama3-4bit.md).
-- **Llama 3 Q8_0** (llama.cpp GGUF files, bartowski's Meta-Llama-3.1-8B-Instruct-Q8_0 on the Mac GPU,
-  Llama-3.2-3B-Instruct-Q8_0 on the iPhone GPU): a GGUF reader, a lossless planar repack at fold time, the 8-bit
-  kernels with a signed / scale-only Q8_0 variant and a few-row tensor GEMV; ahead of llama.cpp, MLX and MLX Swift
-  (on the same weights) on every dashboard case: [docs/models/llama3-q8_0.md](docs/models/llama3-q8_0.md).
-- **Llama 3 Q4_K_M** (llama.cpp GGUF, the Q4_K / Q6_K per-tensor mix; bartowski's Meta-Llama-3.1-8B-Instruct-Q4_K_M
-  on the Mac GPU, Llama-3.2-3B-Instruct-Q4_K_M on the iPhone GPU): a lossless planar repack with the K-quant
-  scales unpacked at fold time, per-matrix Q4_K / Q6_K kernels, a certified Q6_K LM head on the iPhone; ahead of llama.cpp on all 16 dashboard
-  cases (Mac + iPhone):
-  [docs/models/llama3-q4_k_m.md](docs/models/llama3-q4_k_m.md).
-- **Llama 3 MXFP8 / MXFP4** (MLX microscaling, iPhone): `mlx_lm.convert --q-mode mxfp8 / mxfp4` of Llama-3.2-3B-Instruct,
-  used as stored (E4M3 / E2M1 elements, E8M0 block scales) with exact bit-trick decoders in the q8 kernel family; ahead
-  of MLX Swift and llama.cpp on the dashboard cases: [docs/models/llama3-mxfp8.md](docs/models/llama3-mxfp8.md),
-  [docs/models/llama3-mxfp4.md](docs/models/llama3-mxfp4.md).
+| Time to the first word of the transcript | lokinfer | fastest other engine |
+|---|---|---|
+| Mac GPU, 10 s clip | **80 ms** | 113 ms (mlx-qwen3-asr) |
+| Mac GPU, 5 min recording | **2.0 s** | 2.8 s (mlx-audio-swift) |
+| Mac GPU, 20 min recording | **12.3 s** | 14.2 s (mlx-audio-swift) |
+| iPhone GPU, 10 s clip | **78 ms** | 214 ms (mlx-audio-swift) |
+| iPhone GPU, 5 min recording | **2.3 s** | 3.8 s (mlx-audio-swift) |
 
-## Requirements
+Over all scenarios lokinfer is #1 on 12 / 12 on the Mac (first word 1.51x faster, geomean) and 11 / 11 on the iPhone
+(2.24x faster).
 
-- macOS 27 / iOS 27 on Apple silicon (the GPU path uses Metal 4).
-- Xcode with the Metal toolchain, CMake 3.28+, Ninja.
-- Python 3.14 and [uv](https://docs.astral.sh/uv/) for the Python layer, the tests and the benchmarks.
+## All models
+
+Results are recorded on two pages: one forward pass per model and device
+([docs/results/model-results.md](docs/results/model-results.md)), and full text-in / text-out runs
+([docs/results/e2e-results.md](docs/results/e2e-results.md)). "#1" counts the cells where lokinfer is the fastest of
+all engines measured.
+
+| Model | Devices | Forward pass #1 | End to end #1 | Doc |
+|---|---|---|---|---|
+| Mistral 5 Nano 95B-A7B MXFP4 (experts from the SSD) | Mac GPU | 7 / 7 | 6 / 6 | [mn5](docs/models/mn5.md) |
+| Gemma 4 26B-A4B QAT Q4_0 | Mac GPU | 8 / 8 | 6 / 6 | [gemma4-26b](docs/models/gemma4-26b.md) |
+| Gemma 4 31B QAT Q4_0 | Mac GPU | 8 / 8 | 6 / 6 | [gemma4](docs/models/gemma4.md) |
+| Qwen3.8 27B Q5_K_M | Mac GPU | 8 / 8 | 6 / 6 | [qwen38](docs/models/qwen38.md) |
+| Qwen3-ASR 1.7B f16 | Mac + iPhone, CPU + GPU | 81 / 84 | 23 / 23 | [qwen3-asr](docs/models/qwen3-asr.md) |
+| Llama 3.1 8B / 3.2 1B f16 | Mac GPU / iPhone GPU | 19 / 19, 19 / 19 | 6 / 6, 6 / 6 | [llama3](docs/models/llama3.md) |
+| Llama 3 8-bit, 4-bit, Q8_0, Q4_K_M, MXFP8, MXFP4 | Mac GPU, iPhone GPU | 4-8 / 8 each | | [llama3-*](docs/models/) |
+| Kokoro-82M (text to speech) | Mac + iPhone, CPU + GPU | 64 / 64 | | [kokoro](docs/models/kokoro.md) |
+| wav2vec2-base-960h (forced alignment) | Mac GPU | 5 / 5 | | [wav2vec2](docs/models/wav2vec2.md) |
+| GPT-2 124M | Mac + iPhone, CPU + GPU | 12 / 12 | | [gpt2](docs/models/gpt2.md) |
+| ResNet-18, MobileNetV2, DCGAN, MNIST MLP | Mac + iPhone, CPU + GPU | 6-8 / 8 | | [models](docs/models/) |
+
+## Try it
+
+Build the server, export a model folder once, start the server, and point any OpenAI-compatible client at it.
+The full guide, with every flag and pi's setup, is [docs/server.md](docs/server.md).
+
+```sh
+cmake -S . -B build-server -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0
+cmake --build build-server --target lokinfer-server
+.venv/bin/python -m models.gemma4moe.export_text      # or models.mn5.export_text, models.qwen38.export_text, ...
+build-server/lokinfer-server --model gemma-4-26b-a4b-it-qat-q4_0 --ctx-size 32768 --port 8080
+```
+
+With the [pi](https://github.com/badlogic/pi-mono) coding agent: add the server to `~/.pi/agent/models.json`
+(docs/server.md section 4), then:
+
+```sh
+pi --provider lokinfer --model gemma-4-26b-a4b-it-qat-q4_0
+```
+
+The server prints one line per request: prompt tokens, cached tokens, prefill and decode speed.
+
+Speech to text from the command line ([docs/speech-to-text.md](docs/speech-to-text.md)):
+
+```sh
+cmake --build build --target lokinfer-transcribe
+build/lokinfer-transcribe recording.m4a                 # text on stdout
+```
 
 ## Building
 
-C++ library, tools and unit tests:
+Requirements: macOS 27 / iOS 27 on Apple silicon (Metal 4), Xcode with the Metal toolchain, CMake 3.28+, Ninja,
+Python 3.14 and [uv](https://docs.astral.sh/uv/) for the Python layer, tests and benchmarks.
 
 ```sh
+# C++ library, tools, unit tests
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0
 cmake --build build
 build/lokinfer_unit_tests
-```
 
-iOS (static libraries for an app; `scripts/ios_deploy.sh` builds and runs the on-device test host):
-
-```sh
+# iOS static libraries (scripts/ios_deploy.sh builds and runs the on-device test host)
 cmake -S . -B build/ios -G Ninja -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
       -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=27.0
 cmake --build build/ios
-```
 
-Python (editable; C++ changes are rebuilt on `import lokinfer`):
-
-```sh
+# Python (editable: C++ changes are rebuilt on `import lokinfer`)
 uv venv --python 3.14 && source .venv/bin/activate
 uv pip install scikit-build-core==1.1.1 nanobind==3.1.0 numpy torch==2.14.1 lit filecheck
 uv pip install --no-build-isolation -e .
 ```
 
-The GPU kernels are compiled into `lokinfer.metallib`, which ships with the library (the Python package finds it by
-itself; C++ apps set `LOKINFER_METALLIB`, see below).
+The GPU kernels are compiled into `lokinfer.metallib`, which ships with the library. The Python package finds it by
+itself. C++ apps set `LOKINFER_METALLIB` to its path before creating the first GPU model.
 
-## Using it
+## Using the library
 
-### Python: build, compile, run, save
+Python: build, compile, run, save ([docs/python-api.md](docs/python-api.md)):
 
 ```python
 import lokinfer as lk
@@ -133,11 +154,7 @@ model.save("model.lkm", bake_init=True)   # self-contained file, weights include
 m2 = lk.load("model.lkm")                 # weights are mmapped, not copied
 ```
 
-Kokoro-82M is built from its PyTorch weights by `models/kokoro/model.py` (`build(fold_weights(...), gpu=True)` for
-the GPU model); see [docs/models/kokoro.md](docs/models/kokoro.md) and the end-to-end example in
-[tests/e2e/kokoro/](tests/e2e/kokoro/README.md). The whole Python API: [docs/python-api.md](docs/python-api.md).
-
-### C++: load a saved model and run it
+C++: load a saved model and run it (link `lokinfer_runtime`; one executable runs one call at a time):
 
 ```cpp
 #include "lokinfer/ir/binary.h"
@@ -154,47 +171,54 @@ std::vector<lk::rt::OwnedTensor> outputs;
 LK_RETURN_IF_ERROR((*exe)->run(inputs, outputs));                // outputs[0].data(), outputs[0].shape
 ```
 
-Link `lokinfer_runtime`. Kernels register themselves. GPU models load their kernels from `lokinfer.metallib`: set
-`LOKINFER_METALLIB` to its path before the first GPU model is created (an iOS app ships it in its bundle, as
-`ios/TestHost/main.mm` does). One executable runs one call at a time.
+Higher-level C++ APIs: text generation ([docs/text-pipeline.md](docs/text-pipeline.md)) and speech to text
+(`lk::speech::SpeechToText`, [docs/speech-to-text.md](docs/speech-to-text.md)).
+
+## Documentation
+
+| Topic | Docs |
+|---|---|
+| How it works | [compiler](docs/compiler.md), [runtime](docs/runtime.md), [verifier](docs/verifier.md), [text pipeline](docs/text-pipeline.md), [server](docs/server.md), [server architecture](docs/server-architecture.md) |
+| Models too big for memory | [big-models.md](docs/big-models.md): expert streaming from the SSD, expert caches, GPU residency on large working sets |
+| Porting a model | [how-to-port-transformer-model-details.md](docs/how-to-port-transformer-model-details.md), [how-to-port-model-details.md](docs/how-to-port-model-details.md) |
+| Measuring and profiling | [benchmarking](docs/benchmarking.md), [baselines](docs/baselines.md), [profiling](docs/profiling.md), [prof-lokinfer](docs/prof-lokinfer.md), [autotuning](docs/autotuning.md), [perf dashboard](docs/perf-dashboard.md) |
+| Correctness | [correctness-testing.md](docs/correctness-testing.md), [Kokoro E2E](docs/kokoro-e2e-test.md), [Qwen3-ASR E2E](docs/qwen-asr-e2e-test.md), [wav2vec2 alignment E2E](docs/wav2vec2-align-e2e-test.md) |
+| Results | [model results](docs/results/model-results.md), [end-to-end results](docs/results/e2e-results.md) |
+| What was tried, kept and rejected | [optimization diaries](docs/optimization-diaries/), one per model and device |
 
 ## Tests
-
-The iPhone, baseline and end-to-end tooling reads machine-local settings (device UDID, signing team, paths of
-other checkouts) from a git-ignored `lokinfer.local.json`; copy `lokinfer.local.example.json` and see
-[docs/benchmarking.md](docs/benchmarking.md#local-configuration). The library itself needs none of it.
 
 ```sh
 build/lokinfer_unit_tests       # C++ unit tests (Catch2)
 lit -q tests/lit                # IR / pass tests (FileCheck)
-python -m pytest -q             # kernels, models, Python API, perf-dashboard goals
+python -m pytest -q -n 6        # kernels, models, Python API, server (pytest-xdist)
 scripts/ios_deploy.sh           # the C++ tests on a connected iPhone
 ```
 
-Model tests compare against the PyTorch reference at f32 (Qwen3-ASR, f16: against float64 goldens, bounded by
-PyTorch f16's own error, [docs/correctness-testing.md](docs/correctness-testing.md)); Kokoro also has free-running
-(random-phase) audio tests on real sentences in both app voices and extra voices.
+Model tests compare against the reference implementation (PyTorch at f32; f16 models against float64 goldens, bounded
+by the reference's own f16 error). The iPhone, baseline and end-to-end tooling reads machine-local settings from a
+git-ignored `lokinfer.local.json` (copy `lokinfer.local.example.json`, see
+[docs/benchmarking.md](docs/benchmarking.md#local-configuration)). The library itself needs none of it.
 
 ## Repository layout
 
 | Path | What |
 |---|---|
-| `include/`, `src/` | IR, verifier, compiler passes, runtime (CPU thread pool, Metal 4 GPU context), remote executor |
+| `include/`, `src/` | IR, verifier, compiler passes, runtime (CPU thread pool, Metal 4 GPU), text and speech pipelines, server |
 | `kernels/` | CPU (NEON, SME2, Accelerate) and GPU (Metal) kernels |
 | `python/` | the Python package and its nanobind extension |
-| `models/` | model graphs: Kokoro-82M, Qwen3-ASR-1.7B, Llama 3, GPT-2, ResNet-18, MobileNetV2, DCGAN, MNIST |
-| `tests/` | unit, lit, Python, model, perf-goal and end-to-end tests |
-| `bench/`, `perf/` | benchmarks, baselines and the perf dashboard data |
-| `ios/` | the iOS test host (runs the C++ tests on the device, then serves as a remote executor) |
-| `tools/` | `lokinfer-opt` (run passes on IR text), `lokinfer-serve` (remote executor on the Mac) |
-| `docs/` | design and reference docs: [compiler](docs/compiler.md), [runtime](docs/runtime.md), [verifier](docs/verifier.md), [profiling](docs/profiling.md), [benchmarking](docs/benchmarking.md), models |
+| `models/` | model graphs, exports and reference implementations |
+| `tools/` | `lokinfer-server`, `lokinfer-transcribe`, `lokinfer-opt`, `lokinfer-serve` (remote executor for the iPhone), `prof-lokinfer` |
+| `tests/`, `bench/`, `perf/` | tests, benchmarks and the recorded results |
+| `ios/` | the iOS test host |
+| `docs/` | everything above |
 
-Only sources, docs, tests and recorded data are committed, never build outputs or caches: [git hygiene](docs/git-hygiene.md).
+Only sources, docs, tests and recorded data are committed, never build outputs or caches ([git hygiene](docs/git-hygiene.md)).
 
 ## Versions
 
-The version is in `VERSION` (CMake reads it; `pyproject.toml` must match) and each release is a git tag
-`v<version>`. To depend on a fixed release from CMake:
+The version is in `VERSION` (`pyproject.toml` matches) and each release is a git tag `v<version>`. As a CMake
+dependency:
 
 ```cmake
 include(FetchContent)
@@ -204,46 +228,20 @@ FetchContent_MakeAvailable(lokinfer)
 target_link_libraries(my_app PRIVATE lokinfer_runtime)
 ```
 
-C++ code sees the version as the `LOKINFER_VERSION` macro, Python as `lokinfer.__version__`.
-
-As a dependency, lokinfer builds only its libraries and `lokinfer.metallib` (`LOKINFER_BUILD_DEV_TOOLS` defaults to
-off unless lokinfer is the top-level project), on macOS and iOS.
-
-### Building only what an app uses
+C++ sees the version as `LOKINFER_VERSION`, Python as `lokinfer.__version__`. As a dependency lokinfer builds only its
+libraries and `lokinfer.metallib`. To build only what an app uses:
 
 | CMake option | Default | Effect |
 |---|---|---|
-| `LOKINFER_MODELS` | `all` | the models whose GPU kernels `lokinfer.metallib` holds, e.g. `kokoro` (lists in [models/kernels.cmake](models/kernels.cmake)) |
+| `LOKINFER_MODELS` | `all` | the models whose GPU kernels `lokinfer.metallib` holds, e.g. `kokoro` ([models/kernels.cmake](models/kernels.cmake)); `kokoro` alone is 1.09 MB, `all` 16.4 MB |
 | `LOKINFER_BUILD_TEXT` | `ON` | `lokinfer_text`, the text LLM pipeline |
-| `LOKINFER_BUILD_SPEECH` | `ON` | `lokinfer_speech`, speech-to-text (needs text) |
+| `LOKINFER_BUILD_SPEECH` | `ON` | `lokinfer_speech`, speech to text (needs text) |
 | `LOKINFER_BUILD_REMOTE` | `ON` | `lokinfer_remote`, the remote device server (needs text) |
 | `LOKI_METAL_DEBUG_INFO` | `ON` | kernel sources and line tables in the metallib (for shader profiling) |
 
-Kokoro only, before `FetchContent_MakeAvailable(lokinfer)`:
-
-```cmake
-set(LOKINFER_MODELS kokoro CACHE STRING "" FORCE)
-set(LOKINFER_BUILD_TEXT OFF CACHE BOOL "" FORCE)
-set(LOKINFER_BUILD_SPEECH OFF CACHE BOOL "" FORCE)
-set(LOKINFER_BUILD_REMOTE OFF CACHE BOOL "" FORCE)
-set(LOKI_METAL_DEBUG_INFO OFF CACHE BOOL "" FORCE)
-```
-
-`lokinfer.metallib` size with debug info off (measured 2026-12-08; the kernels are always compiled at `-O3`, so Debug
-and Release builds give the same file):
-
-| | macOS Debug | macOS Release | iOS Debug | iOS Release |
-|---|---|---|---|---|
-| `LOKINFER_MODELS=kokoro` | 1.09 MB | 1.09 MB | 1.09 MB | 1.09 MB |
-| `LOKINFER_MODELS=all` | 16.4 MB | 16.4 MB | 16.4 MB | 16.4 MB |
-
-A model run on a metallib built without its kernels fails with an error naming the missing
-kernel and `LOKINFER_MODELS`; it never falls back to another kernel. Running a saved `.lkm` needs only
-`lokinfer_runtime`: link that target alone. It pulls in `lokinfer_ir` (a `.lkm` is IR: parsing, verification, shapes)
-and `lokinfer_compiler`, of which the app's binary keeps only the buffer placement used at load (`planOffsets`,
-one object file); the rest of the compiler is never linked in.
+A model run on a metallib built without its kernels fails with an error naming the missing kernel; it never falls back
+to another kernel.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). lokinfer contains no MLX code (the vendored MLX kernels were removed on 2026-12-03;
-the build fails if MLX sources or includes come back: cmake/LokiMetal.cmake).
+MIT, see [LICENSE](LICENSE). lokinfer contains no code from other inference engines: every kernel is its own.

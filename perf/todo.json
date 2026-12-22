@@ -347,7 +347,7 @@
      "status": "done"
     },
     {
-     "title": "4d pi tasks: 2x faster than llama.cpp",
+     "title": "4d pi tasks: 2x faster; decode in pi 18.5 vs 8.1 tok/s",
      "status": "done"
     },
     {

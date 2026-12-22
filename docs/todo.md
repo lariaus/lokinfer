@@ -282,6 +282,9 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             model's recommended sampling: DONE 11:57 (both servers temperature 1.0 / top_p 1.0 / min_p 0.005, 3 rounds,
             12 / 12 solved, same median turns and output tokens): fix-median 26.9 vs 49.9 s, add-function 32.6 vs 66.7 s
             (llama.cpp 1.9x / 2.0x slower). 4f: no losing cell.
+            12:42 rerun on lokinfer with the new per-request timing line (always on, prefill / decode rates): 24.0 / 33.1 s,
+            6 / 6 solved; decode inside pi 54 ms / token = 18.5 tok/s (30 requests) vs llama-server 123 ms = 8.1 tok/s
+            (31); first ~1,400-token prompt 5.6 s vs 10.2-11.7 s.
       - [x] 4e sampled decode (pi's default temperature): measure the unpipelined CPU-sampling path on MN5, fix if it
             loses. Search online first: llama.cpp GPU sampling (backend sampler), MLX sampling on device.
             DONE 11:46: Mistral's recommended sampling (temperature 1.0, top_p 1.0, min_p 0.005; LM Studio listing /
