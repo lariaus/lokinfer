@@ -1115,3 +1115,10 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
   14145 / 15479 / 15737 and 14151 / 15474 / 15754 ms: equal (cold reps 14.06-14.16 s both). The prompt-xl prefill is
   100 % graph-bound (wait <= 0.09 s) and its graph time grows ~10 % over 3 back-to-back prompts (heat): TTFT
   lever for prompt-xl = prefill kernels, not I/O. Side note: generate(max_output_tokens=1) reports ttft_ms -1.
+- 08:58 L3 RECORD 5 (session 2026-12-22T08-22-57, 2094 s, C++ runner eda6013; mn5cpp b32135c): 12 / 12 ours.
+  TPOT ratios 0.24-0.37x (rec 4: 0.39-0.57x): balanced 60.7 -> 31.4 ms, prompt-long 68.3 -> 29.0, prompt-xl 49.7 ->
+  31.5, chat-short 49.0 -> 44.4, answer-long 45.5 -> 41.9, multiturn-warm 50.5 -> 41.7. TTFT ratios 0.16-0.71x;
+  prompt-xl TTFT 17.03 +- 1.20 s vs 16.04 in rec 4 (graph-bound prefill; no accepted change touches prefill and the
+  prefill-only ABBA was equal: heat order, to watch); llama.cpp's own chat-short TTFT moved 5.17 -> 4.01 s, so that
+  ratio rose 0.54 -> 0.68 with ours 2.80 -> 2.73 s. Next: the exact reordered experts (plan doc), then the short-prompt
+  TTFT (chat-short / answer-long / multiturn-warm are the weakest ratios now).

@@ -196,6 +196,13 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
           (0.73x). TPOT: 49.0 / 119.1 (0.41x), 45.5 / 117.2 (0.39x), 60.7 / 119.7 (0.51x), 68.3 / 119.9 (0.57x),
           49.7 / 114.8 (0.43x), 50.5 / 120.3 (0.42x). Not done (user: keep crushing): our balanced / prompt-long rows
           swing between rounds (TTFT 7.1 vs 5.1 s, TPOT 56-80 vs 56-65): investigating (drift3 in-process, record order).
+      [x] L3 RECORD 5 (08:58, session 2026-12-22T08-22-57, mn5cpp b32135c on eda6013: waiter_help 3 + pf_defer +
+          mix_shared): 12 / 12 cells ours. TTFT ours / llama.cpp: chat-short 2.73 / 4.01 s (0.68x), answer-long 2.99 /
+          4.97 (0.60x), balanced 5.01 / 13.30 (0.38x), prompt-long 6.11 / 27.05 (0.23x), prompt-xl 17.03 / 108.3
+          (0.16x), multiturn-warm 1.62 / 2.28 (0.71x). TPOT: 44.4 / 118.9 (0.37x), 41.9 / 117.5 (0.36x), 31.4 / 120.0
+          (0.26x), 29.0 / 121.3 (0.24x), 31.5 / 113.7 (0.28x), 41.7 / 120.3 (0.35x). Not done: keep crushing. Watch:
+          prompt-xl TTFT 17.0 +- 1.2 s vs 16.0 (rec 4; graph-bound prefill, heat), the short-prompt TTFT ratios
+          (0.60-0.71x: llama.cpp's chat-short TTFT moved 5.17 -> 4.01 s).
       [ ] next TPOT lever: decode per-kernel profile (kernel sum vs graph wall per call) -> pick from the 04:23 research
           list (aligned MXFP4 layout, one dispatch per projection for all 10 experts + fused gate/up, concurrent
           encoders, pre-encoded command buffers gated by shared events). Search online first (done 04:23): llama.cpp
@@ -224,7 +231,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
                   [x] mix_shared: the shared expert + latent_down move into the mixer graph (committed before the
                       expert wait; Megatron's shared-expert overlap); same bits. TPOT -3.8 % (gate ABBA), prompt-xl
                       cold decode -6 %, prefill equal (08:21, eda6013).
-                  [ ] L3 RECORD 5 (waiter_help 3 + pf_defer + mix_shared, ~-7 % TPOT on the gate).
+                  [x] L3 RECORD 5 (08:58): see below.
                   [ ] next: hide the remaining wait behind the routed experts already present (ProMoE reordered
                       inference, made exact: per-expert down partials + fixed-order combine; numerics change once).
                   [x] stage B recheck ({t}): llama.cpp's direct-I/O counter: its prefill read 7032 experts + reused

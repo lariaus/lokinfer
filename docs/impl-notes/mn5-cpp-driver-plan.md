@@ -102,3 +102,26 @@ The C++ text pipeline stays generic; a model folder may declare an opt-in **runn
     it on the same queue: 29 CPU waits / token instead of 57 (step 8a). Step 8b: commit the FFN before its experts
     land, the GPU waiting on a shared event the readers signal (MTL4 queue waitForEvent; a timed-out wait unblocks
     the queue, so it needs a fallback).
+
+## Decode expert wait, 2026-12-22 (levers measured, next design)
+
+Accepted (gate ABBA, same tokens): waiter_help 3 (-2.2 %), pf_defer + pf_defer_rank 5 (median -2.2 %), mix_shared
+(-3.8 %). Rejected: keep_host (inclusive host level: +37 % SSD reads, +23 % TPOT), splitting one SSD read into
+parallel chunks (no latency gain). Remaining decode wait on the gate ~12 ms / token: SSD demand ~7.7, prefetch still
+in flight ~3.5-4.6, host copies ~1.2. 38 % of the blocks wait for at least one SSD read (~0.72 ms each), with ~9 of
+their 10 experts already in GPU memory.
+
+Next: start the routed experts already present, add the late ones after (ProMoE "reordered inference"), made exact.
+- Today `lk_mn5_moe_down_dec` sums w_k * part_k per lane over the 10 experts, then one simd_sum: splitting the experts
+  over two dispatches would change the rounding. Exact form: per (token, expert) a partial s_k = simd_sum(part_k)
+  into P[T, 10, 768] (f32), then a combine y = sum_k w_k s_k in k order. The split and unsplit paths then give the
+  same bits; the numerics change once (validate the tokens against the reference goldens, near-tie rule) and the new
+  down kernel must not lose at Level 1 (decode T = 1, prefill keeps its grouped kernels).
+- Graphs per MoE block: ffnA_i (z, pool, slots, g) -> P_A: up + down partial for the experts with g[k] = 0 (ready);
+  ffnB_i (s, shared, z, P_A, pool, slots, g, wts, ...) -> the rest: up + down partial for g[k] = 1, the combine (P_A
+  where g = 0, P_B where g = 1), the routed norm, latent_up + shared, hc_write, the following blocks, the next router.
+- Runner (decode, early_mix): after begin(i), g from the job states; commit ffnA_i at once (behind mix_i), wait only
+  for the late jobs, commit ffnB_i. All ready: commit both back to back (no extra wait).
+- Cost to check: +1 command buffer per block (28 / token); kernels early-exit on the other group.
+- Expected: up to ~0.3 ms per waiting block (the routed experts' compute) -> ~3 ms / token (~7 %) if the wait is long
+  enough to cover it; measure with mn5_cb.py before / after.

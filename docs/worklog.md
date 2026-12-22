@@ -3490,3 +3490,4 @@ Night (phone back, autonomous):
 - 2026-12-22 07:13 MN5: pf_defer_rank sweeps (2 x ABCCBA): flat within noise, defer-all loses; long ABBA rank 5 vs off running; stage B floor check (7510 reads = distinct need)
 - 2026-12-22 07:32 MN5: pf_defer rank 5 accepted (TPOT median -2.2 %, mn5cpp 2a2e31f); stage B re-measured: llama.cpp prefill reads = distinct need minus its warm-up cache (tie)
 - 2026-12-22 08:21 MN5: mix_shared accepted (shared expert in the mixer graph: TPOT -3.8 %, prompt-xl cold decode -6 %, same bits, prefill equal; mn5cpp eda6013)
+- 2026-12-22 08:58 MN5: L3 RECORD 5 (C++ eda6013): 12 / 12 ours, TPOT 0.24-0.37x (rec 4 0.39-0.57x), TTFT 0.16-0.71x; mn5cpp b32135c (~37 min)

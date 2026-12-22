@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-22 08:21",
+ "updated": "2026-12-22 08:58",
  "items": [
   {
    "status": "doing",
@@ -223,7 +223,7 @@
      "status": "doing"
     },
     {
-     "title": "L3 #3 crush: rec 4 TTFT<=0.73x TPOT<=0.57x",
+     "title": "L3 #3 crush: rec 5 TTFT<=0.71x TPOT<=0.37x",
      "status": "todo",
      "sub": [
       {
@@ -279,6 +279,10 @@
        "status": "done"
       },
       {
+       "title": "L3 record 5: 12/12, TPOT 0.24-0.37x",
+       "status": "done"
+      },
+      {
        "title": "expert wait (11-15 ms idle / token)",
        "status": "doing",
        "sub": [
@@ -311,8 +315,12 @@
          "status": "done"
         },
         {
-         "title": "L3 record 5",
-         "status": "doing"
+         "title": "L3 record 5: done",
+         "status": "done"
+        },
+        {
+         "title": "exact reordered experts (ProMoE)",
+         "status": "todo"
         }
        ]
       }
