@@ -203,6 +203,17 @@ class MoeStreamRunner {
   bool releaseArenas_ = false;  // free the prefill-sized arenas after each prefill forward (runner release_arenas)
   std::shared_ptr<rt::Storage> posBuf_, mixBuf_;
   size_t mixBytes_ = 0;
+  // early_mix (MN5 L3, 2026-12-22): a one-token forward commits block i's FFN without waiting (runAsync into ffnOut_,
+  // double-buffered), then block i+1's mixer behind it (its input = the FFN's streams, on the GPU), THEN waits for the
+  // FFN and reads the next expert ids: the mixer runs while the host does the readback round trip. Needs async_mix.
+  bool earlyMix_ = false;
+  std::shared_ptr<rt::Storage> mixBuf2_;  // the mixer output of odd blocks (mixBuf_ = even): never aliases in flight
+  std::shared_ptr<rt::Storage> slotBuf_[2];
+  std::shared_ptr<rt::Storage> stage_[3];  // early_mix: host-memory FFN inputs copied to the GPU
+  std::vector<std::shared_ptr<rt::Storage>> ffnOut_[2];
+  std::vector<size_t> ffnOutBytes_;
+  // per block, the decode FFN's outputs (dtype, shape), learned from its first synchronous one-token call
+  std::vector<std::vector<std::pair<DType, std::vector<int64_t>>>> ffnMeta_;
 };
 
 }  // namespace lk::text

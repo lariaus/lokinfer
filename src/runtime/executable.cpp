@@ -393,6 +393,7 @@ struct Executable::Impl {
   size_t replayLastGpu = 0;     // exec index of the last GPU kernel: where the replay is submitted
   bool replayThisCall = false;  // the exec call in progress records or replays
   int gpuKernels = -1;  // GPU kernel instructions in exec (early-commit policy), counted on the first call
+  int64_t lastCpuKernel = -1;  // index of exec's last CPU kernel (-1: none), with gpuKernels
   std::string replayNote;       // why replay isn't used (when requested)
   void setupReplay(int option);
   void selectReplay(std::span<const TensorView> inputs);
@@ -704,10 +705,14 @@ Status Executable::Impl::execute(std::vector<Instr>& code) {
   int earlyCount = 0;  // GPU kernels encoded so far in this call (early commit)
   int segSize = earlyCommit;       // size of the segment just committed (commit growth)
   int nextCommitAt = earlyCommit;  // GPU kernel count at which to commit next (-1: no more early commits)
-  if (gpuKernels < 0) {  // GPU kernels in exec (counted once)
+  if (gpuKernels < 0) {  // GPU kernels in exec (counted once), and its last CPU kernel (runAsync sync skipping)
     gpuKernels = 0;
-    for (const Instr& i : exec)
+    for (size_t k = 0; k < exec.size(); ++k) {
+      const Instr& i = exec[k];
       if (i.op->kind == OpKind::Kernel && i.kernel && i.kernel->device == Device::Gpu) ++gpuKernels;
+      if (i.op->kind == OpKind::Kernel && i.kernel && i.kernel->device != Device::Gpu)
+        lastCpuKernel = static_cast<int64_t>(k);
+    }
   }
   for (size_t idx = 0; idx < code.size(); ++idx) {
     Instr& in = code[idx];
@@ -975,6 +980,12 @@ Status Executable::Impl::execute(std::vector<Instr>& code) {
         break;
       }
       case OpKind::Sync:
+        // runAsync: a GPU -> CPU sync with no CPU kernel after it only makes the results host-visible for the
+        // return; the caller waits for the ticket before reading them, so the call skips it and stays asynchronous
+        // (2026-12-22: the MN5 FFN's trailing sync for its top-k ids made every early-mix call synchronous)
+        if (asyncCall && &code == &exec && static_cast<SyncKind>(op.ints[0]) == SyncKind::GpuToCpu &&
+            static_cast<int64_t>(idx) > lastCpuKernel)
+          break;
         if (gpu && recActive) {
           const int64_t t0 = nowNs();
           gpuSync(*gpu, static_cast<SyncKind>(op.ints[0]));
@@ -1007,7 +1018,8 @@ Status Executable::Impl::execute(std::vector<Instr>& code) {
     gpuFinish(*gpu);
     recEvents.push_back({static_cast<uint32_t>(code.size()), t0 - recStart, nowNs() - recStart, "finish"});
   } else if (gpu && asyncCall && &code == &exec) {
-    gpu->commitAsync();  // runAsync: the caller waits for the ticket
+    // runAsync: committed by runAsync after the outputs (an output that can't be written in place is copied into the
+    // caller's buffer on the GPU first, in this command buffer); the caller waits for the ticket
   } else if (gpu) {
     gpuFinish(*gpu);
   }
@@ -1228,7 +1240,9 @@ Expected<uint64_t> Executable::runAsync(std::span<const TensorView> inputs,
   } reset{im};
   im.asyncCall = true;
   std::vector<OwnedTensor> outs;
-  LK_RETURN_IF_ERROR(run(inputs, outs, callerOutputs));
+  Status st = run(inputs, outs, callerOutputs);
+  im.gpu->commitAsync();  // no-op when a fallback already committed
+  LK_RETURN_IF_ERROR(st);
   return im.gpu->lastCommitted();
 }
 
@@ -1427,10 +1441,17 @@ Status Executable::run(std::span<const TensorView> inputs, std::vector<OwnedTens
       if (cv.dtype != o.dtype || cv.shape != o.shape)
         return Status::error("output " + std::to_string(k) + ": the provided tensor's dtype/shape differs from the output");
       if (!im.outBound[k]) {
-        if (im.asyncCall && im.gpu) im.gpu->commitAndWait();  // runAsync fallback: copy only finished results
         size_t bytes = dtypeSize(t->dtype);
         for (int64_t d : o.shape) bytes *= static_cast<size_t>(d);
-        std::memcpy(cv.data, t->isScalar() ? static_cast<void*>(&s.scalar) : s.ptr, bytes);
+        if (im.asyncCall && im.gpu && !t->isScalar() && s.mtl && cv.mtlBuffer) {
+          // runAsync: a GPU result that can't be written in place (e.g. a view at an offset of another output's
+          // alloc): copied on the GPU in the open command buffer, so the call stays asynchronous (2026-12-22: the
+          // MN5 FFN's top-k ids fell back to commit + wait here, which made its runAsync synchronous)
+          im.gpu->copyBuffer(s.mtl, s.off, cv.mtlBuffer, cv.mtlOffset, bytes);
+        } else {
+          if (im.asyncCall && im.gpu) im.gpu->commitAndWait();  // runAsync fallback: copy only finished results
+          std::memcpy(cv.data, t->isScalar() ? static_cast<void*>(&s.scalar) : s.ptr, bytes);
+        }
       }
       outputs.push_back(std::move(o));  // storage stays null: the data is in the caller's memory
       continue;

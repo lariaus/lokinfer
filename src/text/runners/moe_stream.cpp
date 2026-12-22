@@ -553,6 +553,9 @@ Expected<std::unique_ptr<MoeStreamRunner>> MoeStreamRunner::create(const json::V
     const char* ra = std::getenv("LOKINFER_MN5_RELEASE_ARENAS");
     m.releaseArenas_ = ra ? std::atoi(ra) != 0
                           : r["release_arenas"].kind == json::Value::Kind::Bool && r["release_arenas"].boolean;
+    const char* em = std::getenv("LOKINFER_MN5_EARLY_MIX");
+    m.earlyMix_ = m.asyncMix_ && (em ? std::atoi(em) != 0
+                                     : r["early_mix"].kind == json::Value::Kind::Bool && r["early_mix"].boolean);
   }
   // a layer's state tensors in the session's kv list (manifest "state" order = kv_groups order)
   int k = 0;
@@ -709,6 +712,51 @@ Status MoeStreamRunner::forward(const int64_t* ids, int n, int64_t pos, const st
     v.owner = cache_->pool();
     return v;
   }();
+  // LOKINFER_MN5_EARLY_MIX, when set, is re-read per forward: in-process A/B arms on one loaded model
+  const char* emEnv = std::getenv("LOKINFER_MN5_EARLY_MIX");
+  const bool earlyOn = emEnv ? (asyncMix_ && std::atoi(emEnv) != 0) : earlyMix_;
+  // the async mixer of block j (one chunk): src = its input streams (GPU), output into the block's mix buffer
+  auto commitMix = [&](size_t j, const rt::OwnedTensor& src) -> Status {
+    size_t bytes = dtypeSize(src.dtype);
+    for (int64_t d : src.shape) bytes *= static_cast<size_t>(d);
+    if (!posBuf_) posBuf_ = rt::allocateStorage(sizeof(int64_t), gpu_);
+    if (mixBytes_ < bytes) {
+      mixBuf_ = rt::allocateStorage(bytes, gpu_);
+      mixBuf2_ = rt::allocateStorage(bytes, gpu_);
+      mixBytes_ = bytes;
+    }
+    const auto& buf = (earlyOn && (j & 1)) ? mixBuf2_ : mixBuf_;
+    *static_cast<int64_t*>(posBuf_->data) = poss[0];
+    rt::TensorView pv, mv;
+    pv.data = posBuf_->data;
+    pv.dtype = DType::I64;
+    pv.shape = {1};
+    pv.mtlBuffer = posBuf_->mtlBuffer;
+    pv.owner = posBuf_;
+    mv.data = buf->data;
+    mv.dtype = src.dtype;
+    mv.shape = src.shape;
+    mv.mtlBuffer = buf->mtlBuffer;
+    mv.owner = buf;
+    in.clear();
+    in.push_back(ownedView(src));
+    in.push_back(pv);
+    addStates(mix_[j], kv, in);
+    const uint64_t t1 = nowNs();
+    auto tk = mix_[j].exe->runAsync(in, std::span<const rt::TensorView>(&mv, 1));
+    S.graphNs += nowNs() - t1;
+    ++S.graphCalls;
+    if (!tk) return tk.status();
+    rt::OwnedTensor& mo = mixed[0];
+    mo.storage = buf;
+    mo.byteOffset = 0;
+    mo.dtype = src.dtype;
+    mo.shape = src.shape;
+    return Status::ok();
+  };
+  const bool early = earlyOn && nc == 1 && !pre;
+  if (early && ffnMeta_.size() != mix_.size()) ffnMeta_.assign(mix_.size(), {});
+  bool mixDone = false;  // block i's mixer was already committed behind block i-1's FFN
   for (size_t i = 0; i < mix_.size(); ++i) {
     eids.clear();
     pred.clear();
@@ -730,42 +778,11 @@ Status MoeStreamRunner::forward(const int64_t* ids, int n, int64_t pos, const st
     LK_RETURN_IF_ERROR(cache_->status());
     if (predicts_ && !pred.empty() && i + 1 < mix_.size())
       cache_->prefetch(static_cast<int>(i + 1), pred.data(), pred.size(), topk_);
-    if (asyncMix_ && nc == 1) {
+    if (mixDone) {
+      mixDone = false;  // mixed[0] already points at its output
+    } else if (asyncMix_ && nc == 1) {
       // commit the mixer, don't wait: the FFN below is committed behind it (same GPU queue, in order)
-      const rt::OwnedTensor& src = outs[0][0];
-      size_t bytes = dtypeSize(src.dtype);
-      for (int64_t d : src.shape) bytes *= static_cast<size_t>(d);
-      if (!posBuf_) posBuf_ = rt::allocateStorage(sizeof(int64_t), gpu_);
-      if (mixBytes_ < bytes) {
-        mixBuf_ = rt::allocateStorage(bytes, gpu_);
-        mixBytes_ = bytes;
-      }
-      *static_cast<int64_t*>(posBuf_->data) = poss[0];
-      rt::TensorView pv, mv;
-      pv.data = posBuf_->data;
-      pv.dtype = DType::I64;
-      pv.shape = {1};
-      pv.mtlBuffer = posBuf_->mtlBuffer;
-      pv.owner = posBuf_;
-      mv.data = mixBuf_->data;
-      mv.dtype = src.dtype;
-      mv.shape = src.shape;
-      mv.mtlBuffer = mixBuf_->mtlBuffer;
-      mv.owner = mixBuf_;
-      in.clear();
-      in.push_back(ownedView(src));
-      in.push_back(pv);
-      addStates(mix_[i], kv, in);
-      const uint64_t t1 = nowNs();
-      auto tk = mix_[i].exe->runAsync(in, std::span<const rt::TensorView>(&mv, 1));
-      S.graphNs += nowNs() - t1;
-      ++S.graphCalls;
-      if (!tk) return tk.status();
-      rt::OwnedTensor& mo = mixed[0];
-      mo.storage = mixBuf_;
-      mo.byteOffset = 0;
-      mo.dtype = src.dtype;
-      mo.shape = src.shape;
+      LK_RETURN_IF_ERROR(commitMix(i, outs[0][0]));
     } else {
       for (int c = 0; c < nc; ++c) {
         in.clear();
@@ -782,6 +799,83 @@ Status MoeStreamRunner::forward(const int64_t* ids, int n, int64_t pos, const st
     pool.shape = {cache_->slots(), static_cast<int64_t>(cache_->slotBytes())};
     size_t off = 0;
     const bool last = i + 1 == mix_.size();
+    if (early && !last && !ffnMeta_[i].empty()) {
+      // early mixer: FFN i async into ffnOut_[i & 1], mixer i+1 behind it, then wait for the FFN (expert ids)
+      auto& o = outs[0];
+      const int64_t rows = o[1].shape[0];
+      const size_t sb = static_cast<size_t>(rows * topk_) * sizeof(int32_t);
+      auto& sbuf = slotBuf_[i & 1];
+      if (!sbuf || sbuf->size < sb) sbuf = rt::allocateStorage(std::max<size_t>(sb, 4096), gpu_);
+      std::memcpy(sbuf->data, slots.data(), sb);
+      rt::TensorView sv;
+      sv.data = sbuf->data;
+      sv.dtype = DType::I32;
+      sv.shape = {rows, topk_};
+      sv.mtlBuffer = sbuf->mtlBuffer;
+      sv.owner = sbuf;
+      rt::TensorView pv;
+      pv.data = posBuf_->data;
+      pv.dtype = DType::I64;
+      pv.shape = {1};
+      pv.mtlBuffer = posBuf_->mtlBuffer;
+      pv.owner = posBuf_;
+      const auto& meta = ffnMeta_[i];
+      auto& set = ffnOut_[i & 1];
+      if (set.size() < meta.size()) set.resize(meta.size());
+      std::vector<rt::TensorView> co(meta.size());
+      std::vector<rt::OwnedTensor> next(meta.size());
+      for (size_t k = 0; k < meta.size(); ++k) {
+        size_t bytes = dtypeSize(meta[k].first);
+        for (int64_t d : meta[k].second) bytes *= static_cast<size_t>(d);
+        if (!set[k] || set[k]->size < bytes) set[k] = rt::allocateStorage(std::max<size_t>(bytes, 256), gpu_);
+        co[k].data = set[k]->data;
+        co[k].dtype = meta[k].first;
+        co[k].shape = meta[k].second;
+        co[k].mtlBuffer = set[k]->mtlBuffer;
+        co[k].owner = set[k];
+        next[k].storage = set[k];
+        next[k].byteOffset = 0;
+        next[k].dtype = meta[k].first;
+        next[k].shape = meta[k].second;
+      }
+      // inputs from a synchronous call (the first early block) may be host memory: stage them on the GPU
+      auto gpuView = [&](const rt::OwnedTensor& x, int k) -> rt::TensorView {
+        if (x.storage->mtlBuffer) return ownedView(x);
+        size_t bytes = dtypeSize(x.dtype);
+        for (int64_t d : x.shape) bytes *= static_cast<size_t>(d);
+        auto& st = stage_[k];
+        if (!st || st->size < bytes) st = rt::allocateStorage(std::max<size_t>(bytes, 256), gpu_);
+        std::memcpy(st->data, x.data(), bytes);
+        rt::TensorView v;
+        v.data = st->data;
+        v.dtype = x.dtype;
+        v.shape = x.shape;
+        v.mtlBuffer = st->mtlBuffer;
+        v.owner = st;
+        return v;
+      };
+      in.clear();
+      in.push_back(ownedView(mixed[0]));
+      in.push_back(gpuView(o[3], 0));
+      in.push_back(sv);
+      in.push_back(gpuView(o[2], 1));
+      in.push_back(pool);
+      in.push_back(gpuView(o[1], 2));
+      in.push_back(pv);
+      addStates(ffn_[i], kv, in);
+      uint64_t t1 = nowNs();
+      auto tk = ffn_[i].exe->runAsync(in, co);
+      S.graphNs += nowNs() - t1;
+      ++S.graphCalls;
+      if (!tk) return tk.status();
+      LK_RETURN_IF_ERROR(commitMix(i + 1, next[0]));
+      mixDone = true;
+      t1 = nowNs();
+      LK_RETURN_IF_ERROR(ffn_[i].exe->wait(*tk));
+      S.graphNs += nowNs() - t1;
+      o = std::move(next);
+      continue;
+    }
     for (int c = 0; c < nc; ++c) {
       auto& o = outs[static_cast<size_t>(c)];
       const int64_t rows = o[1].shape[0];
@@ -798,6 +892,11 @@ Status MoeStreamRunner::forward(const int64_t* ids, int n, int64_t pos, const st
       // the last block's FFN ends with the head: only the last chunk's logits are kept (into the caller's row)
       const bool head = last && c == nc - 1;
       LK_RETURN_IF_ERROR(call(ffn_[i], in, tmp, head ? &logits : nullptr));
+      if (early && !last) {  // learn the decode FFN's outputs: the next one-token forward runs it async
+        auto& meta = ffnMeta_[i];
+        meta.clear();
+        for (const auto& x : tmp) meta.emplace_back(x.dtype, x.shape);
+      }
       if (!last) o = tmp;
     }
   }

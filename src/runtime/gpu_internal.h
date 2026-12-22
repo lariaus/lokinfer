@@ -120,6 +120,9 @@ class GpuContext {
   // encoder already holds work; later dispatches get a barrier against it.
   // exec != nullptr: copy icb into exec first and execute exec (icb itself is never executed)
   void executeIndirect(MTL::IndirectCommandBuffer* icb, uint32_t count, MTL::IndirectCommandBuffer* exec = nullptr);
+  // A GPU copy in the open command buffer, ordered after every earlier dispatch (runAsync: an output that can't be
+  // written in place is copied into the caller's buffer on the GPU instead of a commit + wait + memcpy).
+  void copyBuffer(void* srcMtl, size_t srcOff, void* dstMtl, size_t dstOff, size_t bytes);
   // `pso`'s function compiled with supportIndirectCommandBuffers (cached; made resident, as ICBs require).
   MTL::ComputePipelineState* icbPipeline(MTL::ComputePipelineState* pso);
   // Adds an allocation (ICB, buffer) to the residency set.

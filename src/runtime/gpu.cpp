@@ -841,6 +841,18 @@ void GpuContext::executeIndirect(MTL::IndirectCommandBuffer* icb, uint32_t count
   ++dispatchesInEncoder_;
 }
 
+void GpuContext::copyBuffer(void* srcMtl, size_t srcOff, void* dstMtl, size_t dstOff, size_t bytes) {
+  beginDispatch();
+  encoder_->barrierAfterEncoderStages(MTL::StageDispatch | MTL::StageBlit, MTL::StageBlit, MTL4::VisibilityOptionDevice);
+  encoder_->copyFromBuffer(static_cast<MTL::Buffer*>(srcMtl), srcOff, static_cast<MTL::Buffer*>(dstMtl), dstOff, bytes);
+  encoder_->barrierAfterEncoderStages(MTL::StageBlit, MTL::StageDispatch | MTL::StageBlit, MTL4::VisibilityOptionDevice);
+  ++dispatchesInEncoder_;
+  // both buffers live until this command buffer completes (the source can be a per-call output alloc the runtime
+  // drops right after the call)
+  keepAlive(static_cast<MTL::Buffer*>(srcMtl)->retain());
+  keepAlive(static_cast<MTL::Buffer*>(dstMtl)->retain());
+}
+
 // ---- profiling ---------------------------------------------------------------------------------------------------
 
 bool GpuContext::profileStart(uint32_t maxStamps, bool dispatchStamps) {

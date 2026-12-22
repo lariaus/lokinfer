@@ -123,6 +123,10 @@ def export(out: Path | None = None, capacity: int | None = None) -> Path:
                 # decode keeps 0.5-1 GB more in the queue-attached residency set and TPOT drifts up request after
                 # request (graph / token 30 -> 39 ms after 1-2k-token prompts; L3 re-record TPOT 69-79 vs 42 alone)
                 "release_arenas": True,
+                # 12-22: decode commits block i+1's mixer right behind block i's FFN (both async) and only then waits
+                # for the FFN's expert ids: the mixer hides the readback round trip (cb gaps before the 28 mixers 0.15 ->
+                # 0.001 ms). In-process A/B (same tokens): TPOT median -0.75 %, cross-process -1.7 %, cb view -4 %.
+                "early_mix": True,
                 "expert_cache": {
                     "file": str((FOLD.ROOT / "experts.bin").resolve()),
                     "slot_bytes": FOLD.SLOT,
