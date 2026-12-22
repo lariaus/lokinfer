@@ -252,7 +252,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             args, cut-off / bad-name / tool_choice none) + Catch2 tests; MN5 export + manifest get "tool_format".
             Search online first: vLLM mistral_tool_parser (v11+ name + args layout), llama.cpp common/chat.cpp Mistral
             paths, the MN5 chat template's tool blocks.
-      - [ ] 4c MN5 behind lokinfer-server: load (1 slot: one expert cache, never weights twice), greedy ids via HTTP =
+      - [x] 4c MN5 behind lokinfer-server: load (1 slot: one expert cache, never weights twice), greedy ids via HTTP =
             the pipeline, tool calls round-trip through the template, pi end to end (read / edit / bash session).
             Search online first: pi models.json custom OpenAI provider, llama-server --jinja Mistral tool handling.
             09:37 found: the server maps reasoning_effort to enable_thinking only; MN5's template reads its own
@@ -265,11 +265,14 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             DONE 12-22 10:12: reasoning_effort_map in the export + installed manifests; openai.cpp passes the effort
             itself into the template kwargs (an explicit chat_template_kwargs value wins), text_engine.cpp maps it (an
             unmapped value -> the template default); unit test; lokinfer_server_tests 45 / 45. Real-model gates next.
-            11:20 real-model gates on MN5 (LK_SERVER_REAL_MODEL=mn5): 13 passed, 1 skipped (cross-slot prefix copy: a
+            11:15 real-model gates on MN5 (LK_SERVER_REAL_MODEL=mn5): 13 passed, 1 skipped (cross-slot prefix copy: a
             recurrent-state model can't, copyPrefixFrom = 0 by design). Tool round trip at effort low ({"city": "Paris"},
             26 reasoning tokens, answer from the tool result), concurrent = alone, pi E2E (--thinking low): read call
             executed, "lighthouse", turn 2 cacheRead 1435. Tests adapted for effort-level templates (no thinking-off).
-            Next: a real pi coding session (read / edit / bash) on the 128k export.
+            11:17 real pi coding session (mn5-mxfp4-128k, --ctx-size 131072, pi contextWindow 131072, --thinking low):
+            "tests fail, find the bug, fix with edit, re-run" on a 3-function stats.py (median missing parentheses):
+            turn 1 = 3 parallel calls (bash test run, read x2), turn 2 = edit (correct fix), turn 3 = bash -> "all
+            tests passed", turn 4 = summary; 24 s wall, 4 requests, 0 failed, turns 2-4 cacheRead 1462-1853. DONE.
       - [ ] 4d serving perf vs llama-server (same GGUF, same moe cache budget) through the HTTP bench worker: pi-shaped
             prompts (pi system prompt + tools, multi-turn prefix reuse): TTFT cold / warm, TPOT. Search online first:
             llama-server slot prompt cache / cache_reuse, vLLM benchmark_serving multi-turn.
