@@ -60,6 +60,7 @@ GpuContext::~GpuContext() {
   if (queue_) queue_->release();
   if (event_) event_->release();
   if (residency_) residency_->release();
+  if (side_) side_->release();
   if (library_) library_->release();
   if (device_) device_->release();
 }
@@ -92,6 +93,9 @@ Expected<std::unique_ptr<GpuContext>> GpuContext::create() {
   atd->release();
   auto* rsd = MTL::ResidencySetDescriptor::alloc()->init();
   g->residency_ = g->device_->newResidencySet(rsd, &err);
+  g->side_ = g->device_->newResidencySet(rsd, &err);
+  if (const char* e = std::getenv("LOKINFER_GPU_DETACH_MIN_MB")) g->sideMinBytes_ = size_t(std::atoll(e)) << 20;
+  if (const char* e = std::getenv("LOKINFER_GPU_DETACH_PERCB")) g->sidePerCb_ = std::atoi(e) != 0;
   rsd->release();
   g->event_ = g->device_->newSharedEvent();
   if (!g->queue_ || !g->table_ || !g->residency_ || !g->event_) {
@@ -274,6 +278,7 @@ void GpuContext::startHeartbeat() {
       if (last != 0 && now - last < window && mu_.try_lock()) {
         NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
         residency_->requestResidency();
+        if (!sideAllocs_.empty()) side_->requestResidency();
         pool->release();
         mu_.unlock();
       }
@@ -287,6 +292,7 @@ void GpuContext::makeResident() {
   NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
   commitResidency();
   residency_->requestResidency();
+  if (!sideAllocs_.empty()) side_->requestResidency();
   pool->release();
   if (heartbeat_.joinable())
     lastCommitNs_.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
@@ -320,6 +326,7 @@ MTL4::ComputeCommandEncoder* GpuContext::beginDispatch() {
     if (!segmentPool_) segmentPool_ = NS::AutoreleasePool::alloc()->init();
     allocator_->reset();
     cmd_->beginCommandBuffer(allocator_);
+    if (sidePerCb_ && !sideAllocs_.empty()) cmd_->useResidencySet(side_);
     cmdOpen_ = true;
     paramsOffset_ = 0;
   }
@@ -613,8 +620,7 @@ std::string GpuContext::takeGpuError() {
 
 void GpuContext::retire(Inflight& f) {
   for (MTL::Allocation* b : f.release) {
-    residency_->removeAllocation(b);
-    residencyDirty_ = true;
+    dropAllocation(b);
     b->release();
   }
   for (void* o : f.keepAlive) CFRelease(o);
@@ -695,8 +701,7 @@ void GpuContext::commitAndWait() {
   waitInflight();  // everything committed earlier completed too
   checkSentinels();  // the event can signal before a failed buffer's feedback arrives: markers tell success at once
   for (MTL::Allocation* b : pendingRelease_) {
-    residency_->removeAllocation(b);
-    residencyDirty_ = true;
+    dropAllocation(b);
     b->release();
   }
   pendingRelease_.clear();
@@ -720,8 +725,7 @@ MTL::Buffer* GpuContext::wrapNoCopy(void* data, size_t size) {
                                       MTL::ResourceStorageModeShared | MTL::ResourceHazardTrackingModeUntracked,
                                       nullptr);
   if (b) {
-    residency_->addAllocation(b);
-    residencyDirty_ = true;
+    addAllocationFor(b, size);
     pendingWrapBytes_ += size;
     if (residentChunk_ > 0 && pendingWrapBytes_ >= residentChunk_) {  // wire as we go (see residentChunk_)
       pendingWrapBytes_ = 0;
@@ -754,9 +758,30 @@ void GpuContext::releaseAllocation(MTL::Allocation* b) {
     inflight_.back().release.push_back(b);
     return;
   }
+  dropAllocation(b);
+  b->release();
+}
+
+void GpuContext::addAllocationFor(MTL::Allocation* b, size_t size) {
+  if (sideMinBytes_ > 0 && size >= sideMinBytes_) {
+    side_->addAllocation(b);
+    side_->commit();
+    side_->requestResidency();
+    sideAllocs_.insert(b);
+    return;
+  }
+  residency_->addAllocation(b);
+  residencyDirty_ = true;
+}
+
+void GpuContext::dropAllocation(MTL::Allocation* b) {
+  if (sideAllocs_.erase(b)) {
+    side_->removeAllocation(b);
+    side_->commit();
+    return;
+  }
   residency_->removeAllocation(b);
   residencyDirty_ = true;
-  b->release();
 }
 
 
@@ -1085,10 +1110,7 @@ void* gpuBufferContents(void* b) { return static_cast<MTL::Buffer*>(b)->contents
 MTL::Buffer* GpuContext::newSharedBuffer(size_t size) {
   std::lock_guard<std::recursive_mutex> lock(mu_);
   MTL::Buffer* b = device_->newBuffer(size, MTL::ResourceStorageModeShared | MTL::ResourceHazardTrackingModeUntracked);
-  if (b) {
-    residency_->addAllocation(b);
-    residencyDirty_ = true;
-  }
+  if (b) addAllocationFor(b, size);
   return b;
 }
 

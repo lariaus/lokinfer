@@ -134,6 +134,9 @@ def export(out: Path | None = None, capacity: int | None = None) -> Path:
                     # Fix B v2 (12-21 A/B 7, 2 rounds): cancel the block's still-queued wrong SSD prefetches at begin()
                     # (the victim gets its slot back): TTFT -2..-5 %, TPOT equal, ~830 reads fewer
                     "pf_cancel": 1,
+                    # Fix D (12-22 A/B 13, 2 rounds): 2 copier threads take the decode host copies + demotions off the
+                    # 4 SSD readers (a demoted job stays cancellable until its read): TPOT -4.5 / -5.9 %, TTFT equal
+                    "copiers": 2,
                 },
             },
             "state": state,

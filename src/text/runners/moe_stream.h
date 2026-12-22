@@ -30,7 +30,9 @@ struct ExpertJob {
   std::mutex mu;
   std::condition_variable cv;
   std::atomic<bool> finished{false};
-  std::atomic<int> state{0};  // 0 queued, 1 running, 2 cancelled (pf_cancel)
+  // 0 queued, 1 running (the read / copy into the slot), 2 cancelled (pf_cancel), 3 demoting (copiers), 4 demoted and
+  // queued for its SSD read (still cancellable: the slot's bytes are untouched)
+  std::atomic<int> state{0};
   int copiedFrom = 0;         // later promotions reading the host slot this job demotes into (never cancelled then)
   bool ok = true;
   void finish(bool good);
@@ -65,6 +67,9 @@ class ExpertCache {
     // victim, untouched in its slot, comes back; its host demotion is undone). Prefill is SSD-bound with a deep queue:
     // most wrong prefill prefetches are still queued when the real ids arrive.
     bool pfCancel = false;
+    // copiers (Fix D): host-level copies (promotions, and the demotion before an SSD read into the victim's slot) run
+    // on their own threads, so the readers keep SSD reads in flight; 0 = everything on the readers
+    int copiers = 0;
   };
   ExpertCache(const std::string& file, size_t slotBytes, int nExperts, int nSlots, int nHost, rt::GpuContext* gpu,
               const Options& o);
@@ -105,8 +110,9 @@ class ExpertCache {
   std::unordered_map<Key, PfUndo> pfUndo_;
   bool cancelPf(Key k, const PfUndo& u);
   void submit(std::function<void()> fn);
+  void submitCopy(std::function<void()> fn);  // the copier queue (the readers' queue without copiers)
   void dropDone();
-  void readerLoop();
+  void readerLoop(std::deque<std::function<void()>>& q, std::condition_variable& cv);
 
   Status status_ = Status::ok();
   size_t slot_;
@@ -137,6 +143,9 @@ class ExpertCache {
   std::deque<std::function<void()>> q_;
   bool stop_ = false;
   std::vector<std::thread> threads_;
+  std::deque<std::function<void()>> cq_;  // copiers (guarded by qmu_, woken by ccv_)
+  std::condition_variable ccv_;
+  bool multi_ = false;  // the current block is a multi-row (prefill) one: its copies stay on the readers
 };
 
 class MoeStreamRunner {

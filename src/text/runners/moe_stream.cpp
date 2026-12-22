@@ -94,7 +94,8 @@ ExpertCache::ExpertCache(const std::string& file, size_t slotBytes, int nExperts
   }
   for (int s = n_ - 1; s >= 0; --s) free_.push_back(s);
   for (int s = nHost_ - 1; s >= 0; --s) free2_.push_back(s);
-  for (int i = 0; i < std::max(1, o_.readers); ++i) threads_.emplace_back([this] { readerLoop(); });
+  for (int i = 0; i < std::max(1, o_.readers); ++i) threads_.emplace_back([this] { readerLoop(q_, qcv_); });
+  for (int i = 0; i < o_.copiers; ++i) threads_.emplace_back([this] { readerLoop(cq_, ccv_); });
 }
 
 ExpertCache::~ExpertCache() {
@@ -103,23 +104,33 @@ ExpertCache::~ExpertCache() {
     stop_ = true;
   }
   qcv_.notify_all();
+  ccv_.notify_all();
   for (auto& t : threads_) t.join();
   if (fd_ >= 0) ::close(fd_);
   if (l2_) munmap(l2_, l2Bytes_);
 }
 
-void ExpertCache::readerLoop() {
+void ExpertCache::readerLoop(std::deque<std::function<void()>>& q, std::condition_variable& cv) {
   for (;;) {
     std::function<void()> fn;
     {
       std::unique_lock<std::mutex> l(qmu_);
-      qcv_.wait(l, [&] { return stop_ || !q_.empty(); });
-      if (q_.empty()) return;
-      fn = std::move(q_.front());
-      q_.pop_front();
+      cv.wait(l, [&] { return stop_ || !q.empty(); });
+      if (q.empty()) return;
+      fn = std::move(q.front());
+      q.pop_front();
     }
     fn();
   }
+}
+
+void ExpertCache::submitCopy(std::function<void()> fn) {
+  if (o_.copiers <= 0) return submit(std::move(fn));
+  {
+    std::lock_guard<std::mutex> l(qmu_);
+    cq_.push_back(std::move(fn));
+  }
+  ccv_.notify_one();
 }
 
 void ExpertCache::submit(std::function<void()> fn) {
@@ -195,14 +206,9 @@ bool ExpertCache::load(Key k, int keepMi, const std::unordered_set<int>& keep, i
   job = std::make_shared<ExpertJob>();
   const int s = slot;
   last_ = LoadInfo{vk, demoteTo, src.host};
-  submit([this, s, demoteTo, demoteDep, src, job] {
-    if (int q = 0; !job->state.compare_exchange_strong(q, 1)) return;  // cancelled while queued (pf_cancel)
+  auto read = [this, s, src, job] {
     bool ok = true;
     uint8_t* dst = l1_ + static_cast<size_t>(s) * slot_;
-    if (demoteTo >= 0) {
-      if (demoteDep) demoteDep->wait();
-      std::memcpy(l2_ + static_cast<size_t>(demoteTo) * slot_, dst, slot_);
-    }
     if (src.host) {
       if (src.hostDep) src.hostDep->wait();
       std::memcpy(dst, l2_ + static_cast<size_t>(src.hostSlot) * slot_, slot_);
@@ -218,7 +224,36 @@ bool ExpertCache::load(Key k, int keepMi, const std::unordered_set<int>& keep, i
       }
     }
     job->finish(ok);
-  });
+  };
+  auto demote = [this, s, demoteTo, demoteDep] {
+    if (demoteTo < 0) return;
+    if (demoteDep) demoteDep->wait();
+    std::memcpy(l2_ + static_cast<size_t>(demoteTo) * slot_, l1_ + static_cast<size_t>(s) * slot_, slot_);
+  };
+  if (o_.copiers > 0 && !multi_ && (src.host || demoteTo >= 0)) {  // (prefill: everything on the readers)
+    // copies on the copiers; an SSD read into a demoted slot is queued to the readers once the demotion is done
+    submitCopy([this, src, job, read, demote] {
+      if (src.host) {
+        if (int q = 0; !job->state.compare_exchange_strong(q, 1)) return;  // cancelled while queued (pf_cancel)
+        demote();
+        read();
+        return;
+      }
+      if (int q = 0; !job->state.compare_exchange_strong(q, 3)) return;
+      demote();
+      job->state.store(4);  // cancellable again until the read starts
+      submit([job, read] {
+        if (int q = 4; !job->state.compare_exchange_strong(q, 1)) return;  // cancelled after its demotion
+        read();
+      });
+    });
+  } else {
+    submit([job, read, demote] {
+      if (int q = 0; !job->state.compare_exchange_strong(q, 1)) return;  // cancelled while queued (pf_cancel)
+      demote();
+      read();
+    });
+  }
   if (src.host) held2_.emplace_back(src.hostSlot, job);
   if (demoteTo >= 0) {
     lru2_.emplace_back(vk, std::make_pair(demoteTo, job));
@@ -268,6 +303,7 @@ void ExpertCache::begin(int mi, const int32_t* ids, size_t count, bool multiRow,
     }
   }
   cold_ = o_.coldPrefill && multiRow;
+  multi_ = multiRow;
   if (o_.pfCold) {  // this block's mispredicted prefetches: the first victims
     for (auto it = pfKeys_.begin(); it != pfKeys_.end();) {
       if (*it / nExp_ == mi && !keep.count(static_cast<int>(*it % nExp_))) {
@@ -357,7 +393,9 @@ void ExpertCache::prefetch(int mi, const int32_t* ids, size_t count, int topk) {
 // or when the victim was loaded again meanwhile (its host copy may feed that load).
 bool ExpertCache::cancelPf(Key k, const PfUndo& u) {
   if (u.job->copiedFrom > 0 || (u.victim >= 0 && map_.count(u.victim))) return false;
-  if (int q = 0; !u.job->state.compare_exchange_strong(q, 2)) return false;
+  if (int q = 0; !u.job->state.compare_exchange_strong(q, 2)) {
+    if (int d = 4; !u.job->state.compare_exchange_strong(d, 2)) return false;  // demoted, read not started yet
+  }
   if (auto it = map_.find(k); it != map_.end()) {
     lru_.erase(it->second);
     map_.erase(it);
@@ -457,6 +495,7 @@ Expected<std::unique_ptr<MoeStreamRunner>> MoeStreamRunner::create(const json::V
   o.pfVotes = knob("pf_votes", "LOKINFER_MN5_PF_VOTES", 0);
   o.pfSsdRank = knob("pf_ssd_rank", "LOKINFER_MN5_PF_SSD_RANK", 0);
   o.pfCancel = knob("pf_cancel", "LOKINFER_MN5_PF_CANCEL", 0) != 0;
+  o.copiers = knob("copiers", "LOKINFER_MN5_COPIERS", 0);
   m.cache_ = std::make_unique<ExpertCache>(ec["file"].asString(), slot, static_cast<int>(r["n_experts"].asInt(512)),
                                            nSlots, nHost, gpu, o);
   if (!m.cache_->status().isOk()) return m.cache_->status();
