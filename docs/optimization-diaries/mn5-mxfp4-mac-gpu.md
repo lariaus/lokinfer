@@ -1183,3 +1183,57 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
   extra expert sweeps). host_auto now subtracts the session's state bytes (KV at the export's capacity).
 - The 256-token cold "empty" runs are noisy (same 64k folder: 46.9 / 57.8 ms; one 620 ms outlier while swap was read
   back): the empty-context capacity effect is re-measured by the depth sweep with repetitions, not from these.
+
+### 2026-12-22 10:07-10:45 the 256k slowdown was GPU residency, not memory
+- Pilot of the depth bench (depths 0 / 4k, both servers): prefix reuse works on both (cached 1851 / 1852). Two harness
+  bugs fixed: the fill rule never filled the 4k depth, and the first timed turn paid the cold load (now a real 2k
+  warm-up turn in a separate conversation).
+- Full sweep on the 256k export: depth 0 decoded at 445 ms / token, 4k at 459. vm_stat: 10k decompressions / s, free
+  ~0, 16.9 GB wired. First theory = memory: host_auto counted every inactive page as available (other apps' anonymous
+  memory too) and missed the forward's arenas. Fixed that (free + speculative + purgeable + file-backed inactive, minus
+  work_gb 2.0; measured arenas +1.0-2.7 GB), but a forced 4 GB host level with 1 GB free was STILL 29 s per turn. So
+  not memory.
+- mn5_cb: GPU busy 48 ms but window 374 ms; ~6 ms idle before EACH of the 57 command buffers / token; runner graph CPU
+  time 737 ms / token. `sample <pid>`: 69 % of the time inside IOGPUCommandQueueSubmitCommandBuffers (kernel), the
+  main thread waiting on GPU events. Online: MoltenVK issue 2890 (past ~13.7 GiB wired each submit evicts + rewires a
+  queue-wide residency set, 3.4x slower), slipstream PR 1 (macOS 27 wires a whole set again once part of it lapsed;
+  fix = size-capped sets, 0.6 -> 30 tok/s), oMLX issue 5996 (~4 ms per command buffer near the wired limit).
+- Our earlier detach knob (big allocations in a second set not attached to the queue) at 256k: 362 -> 58 ms (requested
+  only) / 58.9 ms (attached per command buffer = Metal's documented route). 128k 88 -> 55. Made it a setting,
+  gpu.detach_min_mb, turned on by the folder's manifest runtime_settings (MN5: 64; per command buffer).
+- User (~10:38): "only worth if it doesn't hurt perf for 128k or less". ABAB x 3: 8448 52.3 -> 52.2 ms, 32k 53.1 -> 52.7
+  ms = equal. One false alarm on the way: a run at 338 ms on the 8448 export = another process had ~8.6 GB wired at
+  that moment (not ours); the same-moment A/B showed equal.
+- Lesson: when TPOT grows with an allocation that decode doesn't read, look at submit time (sample the process for
+  IOGPUCommandQueueSubmitCommandBuffers) before memory theories. This also explains the 12-21 release_arenas finding
+  (0.5-1 GB more resident -> graph / token 30 -> 39 ms): the queue set was near the line.
+
+### 2026-12-22 10:45-11:10 context depth through the servers (bench/server/depth.py)
+| conversation holds | lokinfer: 2k turn wait / decode | llama.cpp: wait / decode |
+|---|---|---|
+| 0 | 6.5 s / 28.6 ms (35 tok/s) | 12.9 s / 120.6 ms (8.3 tok/s) |
+| 8k | 6.5 s / 28.5 ms | 13.5 s / 118.7 ms |
+| 33k | 6.6 s / 31.2 ms | 15.7 s / 114.4 ms |
+| 65k | 6.1 s / 32.0 ms | - |
+| 131k | 6.3 s / 33.1 ms | - |
+| 229k | 6.1 s / 36.9 ms (27 tok/s) | - |
+- 4k / 17k rows at 55 / 60 ms: the bimodal decode (L3.9), turn to turn, not depth. llama.cpp capped at 33k (fill
+  ~110 tok/s). Cold re-read of the whole conversation (cache miss): 35k 74 s, 133k 318 s: the real cost of a big pi
+  window is a cache miss (server restart, switching sessions on the single slot), not the per-turn speed.
+
+### 2026-12-22 11:10-11:20 MN5 behind lokinfer-server + pi
+- reasoning_effort_map (manifest; server passes the OpenAI effort to the template): pi's thinking level reaches MN5's
+  low / high / max. Real-model gates: 13 passed, 1 skipped (cross-slot prefix copy can't work with recurrent state).
+- A real pi coding session on the 128k export: run tests + read x2 in parallel, edit (correct fix), re-run, summary:
+  24 s, 0 failed requests, cache reused every turn.
+
+### 2026-12-22 11:20-11:46 pi tasks vs llama-server; the sampler was 45 % of sampled decode
+- bench/server/pi_task.py: pi runs two small coding tasks against each server (3 alternating rounds). Preliminary
+  (lokinfer greedy vs llama-server's default sampling): 12 / 12 solved, median 28.5 / 30.5 s vs 48.7 / 77.9 s.
+- Mistral recommends temperature 1.0 / top_p 1.0 / min_p 0.005: now the MN5 chat default (both servers in the bench).
+  Sampled decode measured 86 ms vs greedy 57. Expected "content routes to other experts", but the counters said the
+  opposite (sampled: fewer SSD loads). `sample`: 45 % of decode inside sampleToken: with no top_k the sampler did a
+  partial_sort over all 131k ids = a heapsort, ~35 ms / token. Fix: greedy = linear argmax; min_p without top_p =
+  filter on the logits first (l >= max + ln(min_p), as llama.cpp does), then sort the survivors; others std::sort.
+  Sampled 48-61 ms = greedy. A top_k 1 control had hidden it (it takes the partial-sort-by-k path).
+- Lesson: check the counters before the theory; a control that changes the code path (top_k 1) is not a control.

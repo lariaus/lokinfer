@@ -4051,6 +4051,23 @@ thinking, cancel, pi end to end). Lessons from the Gemma 4 26B: never let two pr
 Mac (the server and an in-process reference: GPU timeout at warm-up); give every request a fresh sampling seed unless
 it sends one (agents resend identical contexts).
 
+Lessons from Mistral 5 Nano (2026-12-22):
+- **Effort levels**: a template with its own reasoning levels and no thinking-off (MN5: low / high / max) needs a
+  manifest `reasoning_effort_map` (OpenAI none / minimal / low / medium / high / xhigh -> the template's values), or the
+  agent's thinking level does nothing (or the template raises). Tests that assume "thinking off by default" must branch.
+- **Recommended sampling**: put the model card's sampling in `e2e_options.json` `*/chat` (MN5: temperature 1.0, top_p
+  1.0, min_p 0.005) and benchmark the sampled decode against greedy: with a 131k vocabulary a full-vocab sort per token
+  was 45 % of decode (fixed in the sampler: min_p filters on the logits first). A `top_k 1` control takes another code
+  path and hides it.
+- **Context size for agents**: measure speed at context DEPTH, not with long prompts (bench/server/depth.py; llama-bench
+  `-d` convention): a 2k-token turn over 0..229k cached tokens. If decode slows with the configured context although
+  decode reads only the filled rows, sample the process for `IOGPUCommandQueueSubmitCommandBuffers`: past ~13 GB wired,
+  macOS 27 re-wires the queue's residency set before every command buffer; the fix is the manifest's
+  `runtime_settings: {"gpu.detach_min_mb": 64}` (docs/big-models.md). The real cost of a big window is a cache miss
+  (the whole conversation re-read: 133k tokens = 5.3 min on MN5).
+- **Recurrent state**: cross-slot prefix copy can't work (copyPrefixFrom = 0); its server test skips such models.
+- **Agent-level bench**: bench/server/pi_task.py (pi's real coding traffic against each server, solved + wall time).
+
 ## E2E Text Models results Dashboard
 
 A new page, distinct from `perf/results.html`, with the same look and interaction. **Same design rule as the model
