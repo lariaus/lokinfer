@@ -2,7 +2,7 @@
 
 # E2E Text LLM Results
 
-214 measurements · last update 2026-12-22 04:53:59
+214 measurements · last update 2026-12-22 08:57:51
 
 lokinfer #1 in **63 / 65** scenarios (all models) · Mac GPU: **42 / 42** · iPhone GPU: **21 / 23**
 
@@ -32,57 +32,57 @@ Llama-3.1-8B-Instruct f16: [Mac GPU](#c-llama-3-1-8b-instruct-f16-mac-gpu) · **
 
 ### 🟢 NemoChonk-Nano-95B-A7B MXFP4 (experts from SSD) — Mac GPU · last updated 2026-12-22
 
-Overall TTFT: lokinfer 145% faster than best (llama.cpp) · 2.45× · geomean of 6 scenarios
+Overall TTFT: lokinfer 152% faster than best (llama.cpp) · 2.52× · geomean of 6 scenarios
 
-Overall TPOT: lokinfer 122% faster than best (llama.cpp) · 2.22× · geomean of 6 scenarios
+Overall TPOT: lokinfer 228% faster than best (llama.cpp) · 3.28× · geomean of 6 scenarios
 
-6 scenarios (ISL / OSL under each) · session 2026-12-22T04-18-11 · 2 × 1 runs
+6 scenarios (ISL / OSL under each) · session 2026-12-22T08-22-57 · 2 × 1 runs
 
 *TTFT (ms) ↓*
 
 | case | llama.cpp | lokinfer |
 | --- | --- | --- |
-| chat-short 128 / 256 | 5170 | 2800 |
-| answer-long 256 / 1024 | 4910 | 3040 |
-| balanced 1024 / 512 | 13300 | 6120 |
-| prompt-long 2048 / 128 | 27100 | 7510 |
-| prompt-xl 8192 / 128 | 108000 | 16000 |
-| multiturn-warm 1210 / 256 | 2290 | 1670 |
+| chat-short 128 / 256 | 4010 | 2730 |
+| answer-long 256 / 1024 | 4970 | 2990 |
+| balanced 1024 / 512 | 13300 | 5010 |
+| prompt-long 2048 / 128 | 27100 | 6110 |
+| prompt-xl 8192 / 128 | 108000 | 17000 |
+| multiturn-warm 1210 / 256 | 2280 | 1620 |
 
 *TPOT (ms) ↓*
 
 | case | llama.cpp | lokinfer |
 | --- | --- | --- |
-| chat-short 128 / 256 | 119 | 49 |
-| answer-long 256 / 1024 | 117 | 45.5 |
-| balanced 1024 / 512 | 120 | 60.7 |
-| prompt-long 2048 / 128 | 120 | 68.3 |
-| prompt-xl 8192 / 128 | 115 | 49.7 |
-| multiturn-warm 1210 / 256 | 120 | 50.5 |
+| chat-short 128 / 256 | 119 | 44.4 |
+| answer-long 256 / 1024 | 118 | 41.9 |
+| balanced 1024 / 512 | 120 | 31.4 |
+| prompt-long 2048 / 128 | 121 | 29 |
+| prompt-xl 8192 / 128 | 114 | 31.5 |
+| multiturn-warm 1210 / 256 | 120 | 41.7 |
 
-**chat-short TTFT** — best lokinfer (2800 ms) 1.85× faster than the best baseline (llama.cpp, 5172 ms) · ? unresolved, re-run: llama.cpp
+**chat-short TTFT** — best lokinfer (2729 ms) 1.47× faster than the best baseline (llama.cpp, 4010 ms)
 
-**chat-short TPOT** — best lokinfer (49 ms) 2.43× faster than the best baseline (llama.cpp, 119 ms)
+**chat-short TPOT** — best lokinfer (44.4 ms) 2.68× faster than the best baseline (llama.cpp, 119 ms)
 
-**answer-long TTFT** — best lokinfer (3039 ms) 1.62× faster than the best baseline (llama.cpp, 4913 ms)
+**answer-long TTFT** — best lokinfer (2985 ms) 1.66× faster than the best baseline (llama.cpp, 4966 ms)
 
-**answer-long TPOT** — best lokinfer (45.5 ms) 2.57× faster than the best baseline (llama.cpp, 117 ms)
+**answer-long TPOT** — best lokinfer (41.9 ms) 2.81× faster than the best baseline (llama.cpp, 118 ms)
 
-**balanced TTFT** — best lokinfer (6123 ms) 2.17× faster than the best baseline (llama.cpp, 13310 ms) · ? unresolved, re-run: lokinfer
+**balanced TTFT** — best lokinfer (5011 ms) 2.65× faster than the best baseline (llama.cpp, 13295 ms) · ⚠ llama.cpp: output diverges at token 3
 
-**balanced TPOT** — best lokinfer (60.7 ms) 1.97× faster than the best baseline (llama.cpp, 120 ms) · ? unresolved, re-run: lokinfer
+**balanced TPOT** — best lokinfer (31.4 ms) 3.82× faster than the best baseline (llama.cpp, 120 ms) · ⚠ llama.cpp: output diverges at token 3
 
-**prompt-long TTFT** — best lokinfer (7505 ms) 3.61× faster than the best baseline (llama.cpp, 27084 ms) · ? unresolved, re-run: lokinfer
+**prompt-long TTFT** — best lokinfer (6115 ms) 4.42× faster than the best baseline (llama.cpp, 27052 ms) · ⚠ llama.cpp: output diverges at token 3
 
-**prompt-long TPOT** — best lokinfer (68.3 ms) 1.75× faster than the best baseline (llama.cpp, 120 ms) · ? unresolved, re-run: lokinfer
+**prompt-long TPOT** — best lokinfer (29 ms) 4.18× faster than the best baseline (llama.cpp, 121 ms) · ⚠ llama.cpp: output diverges at token 3
 
-**prompt-xl TTFT** — best lokinfer (16043 ms) 6.76× faster than the best baseline (llama.cpp, 108425 ms)
+**prompt-xl TTFT** — best lokinfer (17029 ms) 6.36× faster than the best baseline (llama.cpp, 108325 ms) · ⚠ llama.cpp: output diverges at token 1
 
-**prompt-xl TPOT** — best lokinfer (49.7 ms) 2.31× faster than the best baseline (llama.cpp, 115 ms)
+**prompt-xl TPOT** — best lokinfer (31.5 ms) 3.61× faster than the best baseline (llama.cpp, 114 ms) · ⚠ llama.cpp: output diverges at token 1
 
-**multiturn-warm TTFT** — best lokinfer (1665 ms) 1.38× faster than the best baseline (llama.cpp, 2293 ms)
+**multiturn-warm TTFT** — best lokinfer (1622 ms) 1.41× faster than the best baseline (llama.cpp, 2281 ms)
 
-**multiturn-warm TPOT** — best lokinfer (50.5 ms) 2.38× faster than the best baseline (llama.cpp, 120 ms) · ? unresolved, re-run: lokinfer
+**multiturn-warm TPOT** — best lokinfer (41.7 ms) 2.88× faster than the best baseline (llama.cpp, 120 ms)
 
 <a id="m-gemma-4-26b-a4b-it-qat-q4-0"></a>
 
