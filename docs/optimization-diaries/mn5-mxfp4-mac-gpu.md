@@ -979,3 +979,12 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
   Our decode per token: graph calls 27.1-27.7 ms (57 calls), exposed expert wait 15.9-17.4, cache bookkeeping 0.39;
   SSD reads 36-41 / token (llama.cpp's cache: 108.6k misses / 644.8k = 83 % hits, 363 GB uploaded per session).
   Request 2-3 TPOT now within 2 ms of request 1 (was +9 before the arena fix). Every row ours.
+- 04:18 why the 04:00 record still showed TPOT 68-77 ms: it never ran the C++ engine. Repro ladder: (1) the record's
+  warm-up incl. prompt-xl in-process (drift2): timed TPOT 45.8 / 45.3, not it; (2) run.py's exact prepare() through
+  the real worker protocol: 67-93 ms from the first request, load 8.5 s, reproduced; (3) the bare worker fed by a
+  pipe: 73.8 ms, load 7.8 s; (4) `settings={}` at load: not it (49 ms). Cause: the worker loads
+  ~/.cache/lokinfer/models/mn5 (the scenario's model name), which was still the old `lokinfer-python/1` package (the
+  main repo's Python driver); every A/B and the component bench used models/mn5-mxfp4 (the C++ export). Fix: Python
+  package moved to models/mn5-py, models/mn5 -> mn5-mxfp4. Same bare-worker test: load 2.7 s, TPOT 48.5 (128 tokens,
+  = the direct C++ test). Gotcha in docs/benchmarking.md ("the E2E worker loads models/<scenario model>"). The
+  release_arenas drift fix stands (it was measured on the C++ path). L3 re-record with the C++ engine started 04:18.

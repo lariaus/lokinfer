@@ -76,6 +76,13 @@ reference worker that resolves `baselines_dir` (the llama.cpp E2E worker's run.s
 `load` with an empty reply (seen as a JSONDecodeError in the bench). Reference workers are also built per checkout
 (build/e2e-llamacpp-*): the first run in a worktree builds them.
 
+The E2E worker loads `~/.cache/lokinfer/models/<scenario model>` (e.g. `models/mn5`), not the folder an exporter
+writes by default. Before a record, check that folder's `manifest.json` `format` is the engine you mean to measure
+(`lokinfer-text/1` = the C++ runner, `lokinfer-python/1` = a Python driver). 2026-12-22, MN5: `models/mn5` was still
+the old Python-driver package while every A/B and the component bench used `models/mn5-mxfp4` (the C++ export). Two
+E2E records measured the Python driver (TPOT 68-77 ms vs 42-48 on C++, load 8.5 s vs 1-2 s). Fix: `models/mn5` ->
+the C++ package. A model load several times slower than in your A/Bs is the tell.
+
 ## Tools
 
 | tool | status | use |

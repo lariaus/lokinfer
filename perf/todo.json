@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-22 01:27",
+ "updated": "2026-12-22 04:18",
  "items": [
   {
    "status": "doing",
@@ -256,15 +256,19 @@
       },
       {
        "title": "component table + L3 re-record (C++)",
-       "status": "doing"
+       "status": "done"
       },
       {
        "title": "TPOT drift fixed (free prefill arenas)",
        "status": "done"
       },
       {
+       "title": "record ran Python pkg: models/mn5 fixed",
+       "status": "done"
+      },
+      {
        "title": "L3 re-record with the C++ engine",
-       "status": "todo"
+       "status": "doing"
       }
      ]
     },
@@ -349,7 +353,7 @@
     "MN5"
    ],
    "done": 16,
-   "total": 21
+   "total": 25
   },
   {
    "label": "lokinfer-server for pi (SRV)",

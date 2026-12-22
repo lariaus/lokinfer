@@ -188,6 +188,9 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
           release_arenas). DONE 03:45 (c6d4c89): GPU bytes flat 11.16-11.19 GB, balanced TPOT 108 -> 59 ms, after-
           prefill decode graph 39.4 -> 28.7 ms / token, TTFT equal or better. Record relaunched 03:45. Search online first (done 03:22): MLX caching allocator pool growth (ml-explore/mlx #3350),
           projects clearing the Metal cache during generation.
+      [x] records 02:54 / 04:00 stopped (TPOT 68-77): the E2E worker loaded models/mn5 = the old Python-driver package;
+          models/mn5 now -> the C++ export (bare worker TPOT 48.5, load 2.7 s). L3 re-record (C++) running since 04:18.
+          Search online first: n/a (harness config bug, found by reproducing through the worker protocol).
 - [ ] 4. THEN (user 22:08): once L3 is done and TTFT / TPOT completely crush llama.cpp -> switch to the MN5 server work
       with pi: optimize serving MN5 through pi (lokinfer-server merged to main + the C++ driver).
 
