@@ -118,11 +118,16 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             -> 65.9 / 66.2 ms (+3.9 / +2.4 %): REJECTED by the rule (as pf_ssd_min in Python): a skipped right guess
             becomes an exposed demand miss, a wrong guess only costs idle SSD time. Bytes need better precision, not
             gating; open.
-      - [~] D. Host-level copies + demotions: ~29 ms of reader-thread time / token | none | ours costs | evicted experts
+      - [x] D. Host-level copies + demotions: ~29 ms of reader-thread time / token | none | ours costs | evicted experts
             copied to RAM on the same 4 reader threads as the SSD reads (~20 % of their capacity) | inside the 15.3 ms
             wait, new lever. copy_pool 2: TPOT -6.1 % but TTFT +1.4 % -> rejected by the rule; copy_pool 4 round 1:
             TPOT -1.7 %, TTFT +0.6 %; round 2: TPOT -2.7 %, TTFT -12.2 % -> too noisy to call; re-measured in the
             C++ cache (real copier threads).
+            DONE 12-22 01:29 (C++, A/B 9-13, cooled, same tokens): copiers v1 rejected (TTFT +2.3 %, cancels lost);
+            v2 TTFT +1.9 % r2 -> rejected; v3 (a cv per queue, copiers for decode loads only, a demoted job stays
+            cancellable): TPOT -4.5 / -5.9 %, TTFT +0.4 / -0.05 % -> ACCEPTED, manifest default copiers 2. The one-level
+            pool route (no copies at all) is closed on this Mac: past ~10 GB the GPU working set leaves the wired
+            budget (13 GB attached per buffer: 281 ms / token; detached: wrong tokens at 15 GB).
 - [ ] 3. Beat and improve TTFT / TPOT as much as possible (user: "the goal is still to beat and really improve as much
       as possible TTFT / TPOT"): completely crush llama.cpp. Now TTFT 4673 vs 5545 ms (0.84x), TPOT 66.4 vs 117.8 ms
       (0.56x); open losers on the recorded page: answer-long TTFT 1.15 (L3.9), multiturn-warm 0.905 (re-record).
@@ -130,6 +135,20 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       12-22 00:15 (C++ driver, answer-long, side runs, not a record): TTFT ~4030 vs 5789 ms (0.70x), TPOT ~60 vs 119
       ms (0.50x), with pf_votes 3 + pf_cancel + async_mix as defaults. The recorded page still needs the L3 re-record
       (L3 #1 step 6 -> the record with the C++ engine).
+      12-22 01:44 host level (C++ footprint is smaller -> room for more host RAM): A/B 14 (cooled, 2 rounds, same
+      tokens, no swap-outs): 9 / 10 / 11 GB TPOT 45.9-47.7 / 43.8-47.5 / 42.2-42.8 ms vs ~58-59 at 6 GB (-28 %),
+      TTFT unchanged (~4.0 s); decode SSD reads ~35 / token (llama.cpp 46: Fix C now flips through capacity).
+      ACCEPTED: host_auto (cap 11 GB, sized at load from free + inactive + purgeable RAM minus the GPU pool minus 4 GB
+      headroom). Now TTFT ~4.0 vs 5.79 s (0.69x), TPOT ~42 vs 119 ms (0.36x). A/B 15 running: auto / 12 / 13 GB.
+      [ ] memory-pressure handler (host level gives back half its slots on WARN, all on CRITICAL, regrows on NORMAL;
+          DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, applied on the load path, MADV_FREE_REUSABLE): a safety net for the
+          bigger host level. Search online first (done 01:43): Apple dispatch memory-pressure source docs, WebKit
+          MemoryPressureHandlerCocoa (purges caches on CRITICAL), Chromium memory_pressure_monitor_mac (NORMAL / WARN /
+          CRITICAL mapping). Test: simulated warn -> normal mid-generation, same tokens.
+      [ ] copier count with the big host level: decode now does ~105 host-level loads / token (~350 MB of memcpy) +
+          ~35 demotions, exposed wait 14.4 ms / token, graph 27.1 ms. A/B 16: copiers 2 / 3 / 4 + GPU pool 5.5 GB.
+          Search online first (done 01:45): M-series per-core copy bandwidth (macOS-memory-benchmark: ~107 GB/s copy
+          on 10 threads; M4 Pro one P core ~120 GB/s read; arXiv 2502.05317 M-series bandwidth study).
 - [ ] 4. THEN (user 22:08): once L3 is done and TTFT / TPOT completely crush llama.cpp -> switch to the MN5 server work
       with pi: optimize serving MN5 through pi (lokinfer-server merged to main + the C++ driver).
 

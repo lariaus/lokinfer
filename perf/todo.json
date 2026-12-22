@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-22 00:34",
+ "updated": "2026-12-22 01:27",
  "items": [
   {
    "status": "doing",
@@ -215,16 +215,34 @@
      "status": "doing"
     },
     {
-     "title": "L3 #2 Fix D: one-level pool A/B (cliff fix)",
-     "status": "doing"
+     "title": "L3 #2 Fix D: copiers ACCEPTED, TPOT -5 %",
+     "status": "done"
     },
     {
      "title": "L3 #2 RULE: fix dropped if anything regresses",
      "status": "doing"
     },
     {
-     "title": "L3 #3 crush: TTFT 0.70x / TPOT 0.50x now",
-     "status": "todo"
+     "title": "L3 #3 crush: TTFT 0.69x / TPOT 0.36x now",
+     "status": "todo",
+     "sub": [
+      {
+       "title": "host level 11 GB auto: TPOT -28 %",
+       "status": "done"
+      },
+      {
+       "title": "memory-pressure shrink of the host level",
+       "status": "doing"
+      },
+      {
+       "title": "A/B 16: copiers 2/3/4 + GPU pool 5.5 GB",
+       "status": "doing"
+      },
+      {
+       "title": "L3 re-record with the C++ engine",
+       "status": "todo"
+      }
+     ]
     },
     {
      "title": "L3 #4 THEN: MN5 server work with pi",

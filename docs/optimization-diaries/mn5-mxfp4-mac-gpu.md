@@ -863,3 +863,31 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
   bytes. RULE: GPU memory a command buffer reads must be in a set attached to that buffer or its queue; "requested
   resident" alone is not a guarantee. The detached mode is unsafe and stays a measurement switch only; A/B 11 tests
   the documented per-command-buffer attach (13 and 15 GB) next to copiers v2.
+- 00:57 A/B 11 round 1: base 4026 / 59.7; copiers v2 (a demoted job stays cancellable until its SSD read starts)
+  4031 / 56.8 (TPOT -4.9 %, TTFT equal, SSD loads back to base 73.6k); one level 13 GB attached PER COMMAND BUFFER
+  (the documented route): right tokens, expert side better (66k SSD loads, wait 19 s) but 281 ms / token (graph
+  272 s): 13 GB pool + 5.45 GB trunk + arenas is past the GPU working set this 32 GB Mac keeps wired. Only ~10 GB
+  one-level pools run well (detached 9.9 GB: 64 ms), and those hold fewer experts than the 11 + 6 GB two levels.
+  VERDICT: on this Mac the two-level cache is the right design (the host level uses RAM the GPU cannot keep wired);
+  Fix D = copier threads, not one level. The queue-attached cliff finding stays useful for bigger-RAM Macs.
+- 01:05 A/B 11 round 2: copiers v2 4088 / 58.8 vs base 4014 / 60.0. Over 2 rounds TPOT -4.9 / -2.0 % but TTFT +0.1 /
+  +1.9 % (base TTFT is steady at 4014-4026, so +1.9 % is real) -> NOT accepted by the rule. Suspects: one cv for
+  readers + copiers (notify_all wakes all 6 threads per submit; bookkeeping 571 vs 434 ms) and copiers in prefill.
+  v3: a cv per queue, copiers for one-row (decode) loads only -> A/B 13 after A/B 12 (host level 6 / 8 / 9 GB).
+- 01:16 A/B 12 (C++, copiers v2 on every arm, cooled, same tokens), host level 6 / 8 / 9 GB:
+  r1 TTFT 4026 / 4002 / 3993, TPOT 56.5 / 49.7 / 46.9; r2 TTFT 4006 / 4011 / 4089, TPOT 60.7 / 56.6 / 49.0.
+  SSD loads 73.6k / 60.0k / 53.9k; vm swap-outs unchanged across all six runs (no paging). The Python driver's
+  "9 GB is slower" (memory pressure) no longer holds: the C++ process holds no Python-side copies. TPOT -12..-19 %
+  at 9 GB. Cold TTFT cannot depend on the host size (the first prompt has no host loads): the +2.1 % in r2 is
+  the copiers-v2 effect seen in A/B 11. A/B 14 re-runs host 9 / 10 / 11 GB on the v3 build.
+- 01:29 A/B 13 copiers v3 (a cv per queue, copiers for one-row decode loads only): r1 4039 / 55.8 vs base 4022 / 58.4,
+  r2 4017 / 55.6 vs 4019 / 59.1: TPOT -4.5 / -5.9 %, TTFT +0.4 / -0.05 % (inside base's +-0.3 %), same tokens,
+  bookkeeping 372 vs 432 ms. ACCEPTED (Fix D): copiers 2 is the manifest default.
+- 01:42 A/B 14 (copiers v3 build, cooled, same tokens), host level 9 / 10 / 11 GB:
+  r1 TTFT 4000 / 4037 / 3978, TPOT 45.9 / 47.5 / 42.8; r2 TTFT 4187 / 3987 / 3997, TPOT 47.7 / 43.8 / 42.2.
+  SSD loads 53.9k / 48.5k / 43.6k (h11 = ~35 decode reads / token: BELOW llama.cpp's 46 -> Fix C's byte loss flips
+  through capacity, not prediction); no swap-outs on any run. The two TTFT outliers (4187, 4089 in A/B 12) are the
+  SSD: identical reads (7510) and graph time, only the prefill wait moved (3499 vs ~3320 ms). ACCEPTED: host level
+  11 GB vs 6 = TPOT -28 %, TTFT unchanged. Default: host_auto (cap 11, sized at load as free + inactive + purgeable
+  minus the GPU pool minus 4 GB headroom) so a busy machine gets a smaller level instead of paging. A/B 15: auto
+  (check it resolves to 11 here) / fixed 12 / 13 GB with swap watch.
