@@ -140,6 +140,21 @@ void returnToPool(Storage* s) {
 
 }  // namespace
 
+size_t trimStoragePool() {
+  std::vector<Storage*> drop;
+  size_t bytes = 0;
+  {
+    StoragePool& p = pool();
+    std::lock_guard<std::mutex> lock(p.mu);
+    for (auto& [cls, v] : p.free) drop.insert(drop.end(), v.begin(), v.end());
+    p.free.clear();
+    bytes = p.cachedBytes;
+    p.cachedBytes = 0;
+  }
+  for (Storage* x : drop) delete x;
+  return bytes;
+}
+
 std::shared_ptr<Storage> allocateStorage(size_t bytes, GpuContext* gpu) {
   if (gpu) {
     size_t cls = sizeClass(bytes);
@@ -1013,6 +1028,17 @@ bool Executable::usesGpu() const { return impl_->gpu != nullptr; }
 const void* Executable::stateData(size_t i) const {
   const auto& st = impl_->region->state;
   return i < st.size() ? impl_->slots[st[i]].ptr : nullptr;
+}
+
+void Executable::releaseArenas() {
+  for (auto& pool : impl_->arena->pools) {
+    pool.storage.reset();
+    pool.need = 0;
+    pool.stamp = 0;
+    pool.grows = 0;
+  }
+  for (auto* v : {&impl_->init, &impl_->exec})
+    for (auto& in : *v) in.planOverflow.reset();
 }
 
 Executable::MemPlanStats Executable::memPlanStats() const {

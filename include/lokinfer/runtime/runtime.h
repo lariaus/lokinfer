@@ -27,6 +27,9 @@ struct Storage {
   ~Storage();
 };
 std::shared_ptr<Storage> allocateStorage(size_t bytes, GpuContext* gpu);
+// Frees the GPU storages the recycling pool holds (freed storages stay wrapped and resident for reuse, up to 512 MB);
+// returns the bytes released. For callers that just dropped large one-off buffers (e.g. a long prefill's arenas).
+size_t trimStoragePool();
 // GPU-visible view of existing memory without copying: wraps the page range
 // enclosing [data, data + bytes) (unaligned data is fine; the slot uses an
 // offset). `keep` must keep the memory alive; nullptr when it can't be wrapped
@@ -143,6 +146,11 @@ class Executable {
     size_t arenaBytes[2] = {0, 0};
   };
   MemPlanStats memPlanStats() const;
+  // Frees the intermediate arena pools shared by the model's entry points (and this executable's per-instruction
+  // overflow storages); the next call regrows them to its own need.
+  // For callers that alternate one large call (a long prefill) with many small ones (decode): the pools otherwise keep
+  // the largest size ever needed. Call only with no call of this model in flight.
+  void releaseArenas();
 
   // Host pointer to exec state value i (an init result) after init ran (bake-init reads it; GPU work is finished).
   const void* stateData(size_t i) const;

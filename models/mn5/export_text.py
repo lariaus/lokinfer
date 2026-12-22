@@ -119,6 +119,10 @@ def export(out: Path | None = None, capacity: int | None = None) -> Path:
                 # it): TPOT -4.8 %, TTFT equal. Past the submit cliff (a one-level pool) it is 3x worse: keep it with the
                 # two-level budget only.
                 "async_mix": True,
+                # 12-22: after each prefill free the prefill-sized arenas (+ the storage recycling pool): otherwise
+                # decode keeps 0.5-1 GB more in the queue-attached residency set and TPOT drifts up request after
+                # request (graph / token 30 -> 39 ms after 1-2k-token prompts; L3 re-record TPOT 69-79 vs 42 alone)
+                "release_arenas": True,
                 "expert_cache": {
                     "file": str((FOLD.ROOT / "experts.bin").resolve()),
                     "slot_bytes": FOLD.SLOT,

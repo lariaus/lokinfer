@@ -200,6 +200,7 @@ class MoeStreamRunner {
   // mixBuf_, position in posBuf_); its FFN, committed once the experts are read, queues behind it on the GPU
   rt::GpuContext* gpu_ = nullptr;
   bool asyncMix_ = false;
+  bool releaseArenas_ = false;  // free the prefill-sized arenas after each prefill forward (runner release_arenas)
   std::shared_ptr<rt::Storage> posBuf_, mixBuf_;
   size_t mixBytes_ = 0;
 };

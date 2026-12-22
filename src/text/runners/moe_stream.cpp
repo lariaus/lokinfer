@@ -550,6 +550,9 @@ Expected<std::unique_ptr<MoeStreamRunner>> MoeStreamRunner::create(const json::V
   {
     const char* v = std::getenv("LOKINFER_MN5_ASYNC_MIX");
     m.asyncMix_ = v ? std::atoi(v) != 0 : r["async_mix"].kind == json::Value::Kind::Bool && r["async_mix"].boolean;
+    const char* ra = std::getenv("LOKINFER_MN5_RELEASE_ARENAS");
+    m.releaseArenas_ = ra ? std::atoi(ra) != 0
+                          : r["release_arenas"].kind == json::Value::Kind::Bool && r["release_arenas"].boolean;
   }
   // a layer's state tensors in the session's kv list (manifest "state" order = kv_groups order)
   int k = 0;
@@ -665,15 +668,23 @@ Status MoeStreamRunner::forward(const int64_t* ids, int n, int64_t pos, const st
     bool pre;
     uint64_t w0, g0, t0;
     int64_t s0, h0;
+    MoeStreamRunner* release;  // release_arenas: the skeleton's shared pools + every segment's overflow storages
     ~Account() {
       if (!pre) return;
+      if (release) {  // every call of this forward has completed
+        release->exe_->releaseArenas();
+        release->start_.exe->releaseArenas();
+        for (auto& g : release->mix_) g.exe->releaseArenas();
+        for (auto& g : release->ffn_) g.exe->releaseArenas();
+        rt::trimStoragePool();  // the released arenas went to the recycling pool: free them for real
+      }
       S.prefillWaitNs += S.waitNs - w0;
       S.prefillGraphNs += S.graphNs - g0;
       S.prefillNs += nowNs() - t0;
       S.prefillSsdLoads += S.ssdLoads - s0;
       S.prefillHostLoads += S.hostLoads - h0;
     }
-  } acct{S, pre, w0, g0, t0, s0, h0};
+  } acct{S, pre, w0, g0, t0, s0, h0, releaseArenas_ ? this : nullptr};
   const int nc = (n + chunk_ - 1) / chunk_;
   std::vector<int64_t> poss(static_cast<size_t>(nc));
   std::vector<std::vector<rt::OwnedTensor>> outs(static_cast<size_t>(nc));
