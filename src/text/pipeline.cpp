@@ -240,19 +240,21 @@ double TextModel::loadMs() const { return impl_->loadMs; }
 std::string TextModel::runnerStatsJson(bool reset) const {
   if (!impl_->runner) return "{}";
   MoeStreamStats& s = impl_->runner->stats();
-  char buf[1024];
+  char buf[2048];
   std::snprintf(buf, sizeof buf,
                 "{\"hits\": %lld, \"misses\": %lld, \"host_hits\": %lld, \"ssd_loads\": %lld, \"host_loads\": %lld, "
                 "\"pf_reads\": %lld, \"pf_used\": %lld, \"pf_wasted\": %lld, \"forwards\": %lld, \"graph_calls\": %lld, "
                 "\"wait_ms\": %.3f, \"cache_ms\": %.3f, \"graph_ms\": %.3f, \"prefill_wait_ms\": %.3f, "
                 "\"prefill_graph_ms\": %.3f, \"prefill_ms\": %.3f, \"prefill_ssd_loads\": %lld, \"prefill_host_loads\": %lld, "
-                "\"pf_skipped\": %lld, \"pf_cancelled\": %lld, \"gpu_slots\": %lld, \"host_slots\": %lld}",
+                "\"pf_skipped\": %lld, \"pf_cancelled\": %lld, \"gpu_slots\": %lld, \"host_slots\": %lld, \"pressure_events\": %lld, \"helped\": %lld, \"wait_kind_ms\": [%.1f, %.1f, %.1f, %.1f], \"wait_kind_n\": [%lld, %lld, %lld, %lld], \"wait_queued_ms\": %.1f}",
                 (long long)s.hits, (long long)s.misses, (long long)s.hostHits, (long long)s.ssdLoads,
                 (long long)s.hostLoads, (long long)s.pfReads, (long long)s.pfUsed, (long long)s.pfWasted,
                 (long long)s.forwards, (long long)s.graphCalls, s.waitNs / 1e6, s.beginNs / 1e6, s.graphNs / 1e6,
                 s.prefillWaitNs / 1e6, s.prefillGraphNs / 1e6, s.prefillNs / 1e6, (long long)s.prefillSsdLoads,
                 (long long)s.prefillHostLoads, (long long)s.pfSkipped, (long long)s.pfCancelled,
-                (long long)s.gpuSlots, (long long)s.hostSlots);
+                (long long)s.gpuSlots, (long long)s.hostSlots, (long long)s.pressureEvents, (long long)s.helped, s.waitKindNs[0] / 1e6, s.waitKindNs[1] / 1e6,
+                s.waitKindNs[2] / 1e6, s.waitKindNs[3] / 1e6, (long long)s.waitKindN[0], (long long)s.waitKindN[1],
+                (long long)s.waitKindN[2], (long long)s.waitKindN[3], s.waitQueuedNs / 1e6);
   if (reset) {
     const int64_t g = s.gpuSlots, h = s.hostSlots;
     s = MoeStreamStats{};

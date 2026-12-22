@@ -2,6 +2,7 @@
 // pf_cold, host level, prefetch of the next block's predicted experts) and Mn5.forward / Mn5.prefill.
 #include "moe_stream.h"
 
+#include <dispatch/dispatch.h>
 #include <fcntl.h>
 #include <mach/mach.h>
 #include <sys/mman.h>
@@ -109,9 +110,75 @@ ExpertCache::ExpertCache(const std::string& file, size_t slotBytes, int nExperts
   for (int s = nHost_ - 1; s >= 0; --s) free2_.push_back(s);
   for (int i = 0; i < std::max(1, o_.readers); ++i) threads_.emplace_back([this] { readerLoop(q_, qcv_); });
   for (int i = 0; i < o_.copiers; ++i) threads_.emplace_back([this] { readerLoop(cq_, ccv_); });
+  if (const char* t = std::getenv("LOKINFER_MN5_PRESSURE_AT")) {  // "fwd:level,fwd:level"
+    for (const char* p = t; *p;) {
+      char* e = nullptr;
+      const long long f = std::strtoll(p, &e, 10);
+      if (e == p || *e != ':') break;
+      const long lv = std::strtol(e + 1, &e, 10);
+      pressureAt_.emplace_back(f, static_cast<int>(lv));
+      p = *e == ',' ? e + 1 : e;
+    }
+  }
+  if (nHost_ > 0 && o_.pressure) {
+    dispatch_source_t src = dispatch_source_create(
+        DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
+        DISPATCH_MEMORYPRESSURE_NORMAL | DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL,
+        pressureQ_ = dispatch_queue_create("lokinfer.mn5.pressure", DISPATCH_QUEUE_SERIAL));
+    if (src) {
+      dispatch_set_context(src, this);
+      dispatch_source_set_event_handler_f(src, [](void* ctx) {
+        auto* self = static_cast<ExpertCache*>(ctx);
+        const unsigned long f = dispatch_source_get_data(static_cast<dispatch_source_t>(self->pressureSrc_));
+        self->pressure_.store((f & DISPATCH_MEMORYPRESSURE_CRITICAL) ? 2 : (f & DISPATCH_MEMORYPRESSURE_WARN) ? 1 : 0);
+      });
+      pressureSrc_ = src;
+      dispatch_resume(src);
+    }
+  }
+}
+
+// Apply a pending memory-pressure level: retire host slots (free ones first, then the host LRU's oldest finished
+// entries) and hand their pages back (MADV_FREE_REUSABLE); NORMAL brings them back. Runs on the load path only.
+void ExpertCache::applyPressure() {
+  const int p = pressure_.exchange(-1);
+  if (p == 0) {
+    toRetire_ = 0;
+    for (int h : retired_) free2_.push_back(h);
+    st_.hostSlots += static_cast<int>(retired_.size());
+    retired_.clear();
+  } else if (p > 0) {
+    const int active = nHost_ - static_cast<int>(retired_.size());
+    toRetire_ = std::max(toRetire_, p == 2 ? active : active / 2);
+    ++st_.pressureEvents;
+  }
+  while (toRetire_ > 0) {
+    int h = -1;
+    if (!free2_.empty()) {
+      h = free2_.back();
+      free2_.pop_back();
+    } else if (!lru2_.empty() && (!lru2_.front().second.second || lru2_.front().second.second->done())) {
+      h = lru2_.front().second.first;
+      map2_.erase(lru2_.front().first);
+      lru2_.pop_front();
+    } else {
+      break;  // the rest are still being copied: next load
+    }
+    madvise(l2_ + static_cast<size_t>(h) * slot_, slot_, MADV_FREE_REUSABLE);
+    retired_.push_back(h);
+    --toRetire_;
+    --st_.hostSlots;
+  }
 }
 
 ExpertCache::~ExpertCache() {
+  if (pressureSrc_) {
+    auto src = static_cast<dispatch_source_t>(pressureSrc_);
+    dispatch_source_cancel(src);
+    dispatch_sync_f(pressureQ_, nullptr, [](void*) {});  // a handler still running finishes first
+    dispatch_release(src);
+    dispatch_release(pressureQ_);
+  }
   {
     std::lock_guard<std::mutex> l(qmu_);
     stop_ = true;
@@ -182,11 +249,16 @@ bool ExpertCache::load(Key k, int keepMi, const std::unordered_set<int>& keep, i
   }
   int demoteTo = -1;
   JobRef demoteDep;
+  if (!pressureAt_.empty() && st_.forwards >= pressureAt_.front().first) {
+    pressure_.store(pressureAt_.front().second);
+    pressureAt_.erase(pressureAt_.begin());
+  }
+  if (nHost_ > 0 && (pressure_.load(std::memory_order_relaxed) >= 0 || toRetire_ > 0)) applyPressure();
   if (vk >= 0 && nHost_ > 0) {
     if (free2_.empty()) {  // release the host slots whose promotion copy is done
       std::vector<std::pair<int, JobRef>> keepHeld;
       for (auto& [h, f] : held2_) {
-        if (f->done()) free2_.push_back(h);
+        if (f->done()) free2_.push_back(h);  // (applyPressure() retires from free2_ first)
         else keepHeld.emplace_back(h, f);
       }
       held2_.swap(keepHeld);
@@ -217,6 +289,7 @@ bool ExpertCache::load(Key k, int keepMi, const std::unordered_set<int>& keep, i
     ++st_.ssdLoads;
   }
   job = std::make_shared<ExpertJob>();
+  job->kind = (src.host ? 1 : 0) + (inPf_ ? 2 : 0);
   const int s = slot;
   last_ = LoadInfo{vk, demoteTo, src.host};
   auto read = [this, s, src, job] {
@@ -361,7 +434,35 @@ void ExpertCache::begin(int mi, const int32_t* ids, size_t count, bool multiRow,
 bool ExpertCache::finish(const std::vector<JobRef>& pending) {
   const uint64_t t0 = nowNs();
   bool ok = true;
-  for (const auto& j : pending) ok = j->wait() && ok;
+  for (const auto& j : pending) {
+    while (o_.waiterHelp > 0 && !j->done()) {
+      std::function<void()> fn;
+      {
+        std::lock_guard<std::mutex> l(qmu_);
+        if (!cq_.empty()) {
+          fn = std::move(cq_.front());
+          cq_.pop_front();
+        } else if (o_.waiterHelp > 1 && !q_.empty()) {
+          fn = std::move(q_.front());
+          q_.pop_front();
+        }
+      }
+      if (!fn) break;
+      fn();
+      ++st_.helped;
+    }
+    if (!multi_ && !j->done()) {
+      const uint64_t w0 = nowNs();
+      const bool queued = j->state.load() == 0;
+      ok = j->wait() && ok;
+      const uint64_t dw = nowNs() - w0;
+      st_.waitKindNs[j->kind & 3] += dw;
+      ++st_.waitKindN[j->kind & 3];
+      if (queued) st_.waitQueuedNs += dw;
+    } else {
+      ok = j->wait() && ok;
+    }
+  }
   st_.waitNs += nowNs() - t0;
   return ok;
 }
@@ -393,7 +494,10 @@ void ExpertCache::prefetch(int mi, const int32_t* ids, size_t count, int topk) {
     }
     int s;
     JobRef j;
-    if (!load(k, curMi_, curKeep_, s, j)) break;
+    inPf_ = true;
+    const bool got = load(k, curMi_, curKeep_, s, j);
+    inPf_ = false;
+    if (!got) break;
     ++st_.pfReads;
     pfKeys_.insert(k);
     if (o_.pfCancel && !last_.host) pfUndo_[k] = PfUndo{s, last_.victim, last_.demoteTo, j};
@@ -519,6 +623,8 @@ Expected<std::unique_ptr<MoeStreamRunner>> MoeStreamRunner::create(const json::V
   o.pfSsdRank = knob("pf_ssd_rank", "LOKINFER_MN5_PF_SSD_RANK", 0);
   o.pfCancel = knob("pf_cancel", "LOKINFER_MN5_PF_CANCEL", 0) != 0;
   o.copiers = knob("copiers", "LOKINFER_MN5_COPIERS", 0);
+  o.pressure = knob("pressure", "LOKINFER_MN5_PRESSURE", 1) != 0;
+  o.waiterHelp = knob("waiter_help", "LOKINFER_MN5_HELP", 0);
   m.cache_ = std::make_unique<ExpertCache>(ec["file"].asString(), slot, static_cast<int>(r["n_experts"].asInt(512)),
                                            nSlots, nHost, gpu, o);
   if (!m.cache_->status().isOk()) return m.cache_->status();
