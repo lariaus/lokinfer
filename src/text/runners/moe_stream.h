@@ -84,6 +84,8 @@ class ExpertCache {
     // waiter_help: the waiting main thread runs queued tasks (1 copier queue, 2 copier + reader queues, 3 as 1 but
     // not while the awaited job already runs), 0 = sleeps
     int waiterHelp = 0;
+    // pf_defer (runner): SSD prefetches of router rank < this are not deferred (0 = all deferred)
+    int pfDeferRank = 0;
   };
   ExpertCache(const std::string& file, size_t slotBytes, int nExperts, int nSlots, int nHost, rt::GpuContext* gpu,
               const Options& o);
@@ -97,7 +99,8 @@ class ExpertCache {
              std::vector<JobRef>& pending);
   bool finish(const std::vector<JobRef>& pending);
   // ids[rows * k] in rank order per row (the router's top-k, best first)
-  void prefetch(int mi, const int32_t* ids, size_t count, int k);
+  // phase: 0 every predicted expert, 1 only those in the host level (copies), 2 the rest (SSD reads; pf_defer)
+  void prefetch(int mi, const int32_t* ids, size_t count, int k, int phase = 0);
   MoeStreamStats& stats() { return st_; }
 
  private:
@@ -210,6 +213,9 @@ class MoeStreamRunner {
   // double-buffered), then block i+1's mixer behind it (its input = the FFN's streams, on the GPU), THEN waits for the
   // FFN and reads the next expert ids: the mixer runs while the host does the readback round trip. Needs async_mix.
   bool earlyMix_ = false;
+  // pf_defer: decode makes the host-level prefetches at once but submits the SSD ones only after the block's demand
+  // reads landed (they share the SSD: a read takes 0.89 ms alone, 1.83 ms with 3 others in flight)
+  bool pfDefer_ = false;
   std::shared_ptr<rt::Storage> mixBuf2_;  // the mixer output of odd blocks (mixBuf_ = even): never aliases in flight
   std::shared_ptr<rt::Storage> slotBuf_[2];
   std::shared_ptr<rt::Storage> stage_[3];  // early_mix: host-memory FFN inputs copied to the GPU

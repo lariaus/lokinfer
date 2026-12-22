@@ -127,6 +127,9 @@ def export(out: Path | None = None, capacity: int | None = None) -> Path:
                 # for the FFN's expert ids: the mixer hides the readback round trip (cb gaps before the 28 mixers 0.15 ->
                 # 0.001 ms). In-process A/B (same tokens): TPOT median -0.75 %, cross-process -1.7 %, cb view -4 %.
                 "early_mix": True,
+                # 12-22: decode submits the less confident SSD prefetches after the block's demand reads (fMoE-style
+                # demand first; expert_cache.pf_defer_rank)
+                "pf_defer": True,
                 "expert_cache": {
                     "file": str((FOLD.ROOT / "experts.bin").resolve()),
                     "slot_bytes": FOLD.SLOT,
@@ -155,6 +158,12 @@ def export(out: Path | None = None, capacity: int | None = None) -> Path:
                     # -0.7 / -3.8 %, TTFT equal. 3 (12-22 A/B 44, ABBA, same tokens): not while the awaited job already
                     # runs on another thread (a ~0.23 ms copy there delays the reaction to it): TPOT 42.4 vs 43.4, -2.2 %
                     "waiter_help": 3,
+                    # 12-22 A/B 47-49 (gates, ABCCBA + 8-arm ABBA, same tokens): with the runner's pf_defer, the SSD
+                    # prefetches of router ranks >= this wait until the block's demand reads landed (a read takes
+                    # 0.89 ms alone, 1.83 ms with 3 others in flight); the 5 most confident stay immediate. Demand
+                    # wait -0.5..-1.0 s / 1024 tokens, prefetch wait +0.1..+0.4 s: TPOT median -2.2 %, mean -0.7 %
+                    # (defer all: +1.5 %, the prefetches land too late)
+                    "pf_defer_rank": 5,
                     # memory pressure (dispatch source): WARN gives back half the host level, CRITICAL all, NORMAL
                     # takes it back (12-22 injection test: same tokens, level regrown)
                     "pressure": 1,

@@ -472,7 +472,7 @@ bool ExpertCache::finish(const std::vector<JobRef>& pending) {
   return ok;
 }
 
-void ExpertCache::prefetch(int mi, const int32_t* ids, size_t count, int topk) {
+void ExpertCache::prefetch(int mi, const int32_t* ids, size_t count, int topk, int phase) {
   const uint64_t t0 = nowNs();
   const bool oneRow = count <= static_cast<size_t>(topk);
   std::vector<int> u;
@@ -493,6 +493,8 @@ void ExpertCache::prefetch(int mi, const int32_t* ids, size_t count, int topk) {
     const int e = u[r];
     const Key k = base + e;
     if (map_.count(k)) continue;
+    // pf_defer_rank: phase 1 also makes the SSD prefetches of the R most confident picks (the router's order)
+    if (phase == 1 && !map2_.count(k) && !(oneRow && static_cast<int>(r) < o_.pfDeferRank)) continue;
     if (oneRow && o_.pfSsdRank > 0 && static_cast<int>(r) >= o_.pfSsdRank && !map2_.count(k)) {
       ++st_.pfSkipped;
       continue;
@@ -558,6 +560,8 @@ Expected<std::unique_ptr<MoeStreamRunner>> MoeStreamRunner::create(const json::V
     const char* ra = std::getenv("LOKINFER_MN5_RELEASE_ARENAS");
     m.releaseArenas_ = ra ? std::atoi(ra) != 0
                           : r["release_arenas"].kind == json::Value::Kind::Bool && r["release_arenas"].boolean;
+    const char* pd = std::getenv("LOKINFER_MN5_PF_DEFER");
+    m.pfDefer_ = pd ? std::atoi(pd) != 0 : r["pf_defer"].kind == json::Value::Kind::Bool && r["pf_defer"].boolean;
     const char* em = std::getenv("LOKINFER_MN5_EARLY_MIX");
     m.earlyMix_ = m.asyncMix_ && (em ? std::atoi(em) != 0
                                      : r["early_mix"].kind == json::Value::Kind::Bool && r["early_mix"].boolean);
@@ -636,6 +640,7 @@ Expected<std::unique_ptr<MoeStreamRunner>> MoeStreamRunner::create(const json::V
   o.copiers = knob("copiers", "LOKINFER_MN5_COPIERS", 0);
   o.pressure = knob("pressure", "LOKINFER_MN5_PRESSURE", 1) != 0;
   o.waiterHelp = knob("waiter_help", "LOKINFER_MN5_HELP", 0);
+  o.pfDeferRank = knob("pf_defer_rank", "LOKINFER_MN5_PF_DEFER_RANK", 0);
   m.cache_ = std::make_unique<ExpertCache>(ec["file"].asString(), slot, static_cast<int>(r["n_experts"].asInt(512)),
                                            nSlots, nHost, gpu, o);
   if (!m.cache_->status().isOk()) return m.cache_->status();
@@ -720,6 +725,8 @@ Status MoeStreamRunner::forward(const int64_t* ids, int n, int64_t pos, const st
   // LOKINFER_MN5_EARLY_MIX, when set, is re-read per forward: in-process A/B arms on one loaded model
   const char* emEnv = std::getenv("LOKINFER_MN5_EARLY_MIX");
   const bool earlyOn = emEnv ? (asyncMix_ && std::atoi(emEnv) != 0) : earlyMix_;
+  const char* pdEnv = std::getenv("LOKINFER_MN5_PF_DEFER");  // (same: re-read per forward when set)
+  const bool deferPf = (pdEnv ? std::atoi(pdEnv) != 0 : pfDefer_) && !pre;
   // the async mixer of block j (one chunk): src = its input streams (GPU), output into the block's mix buffer
   auto commitMix = [&](size_t j, const rt::OwnedTensor& src) -> Status {
     size_t bytes = dtypeSize(src.dtype);
@@ -781,8 +788,8 @@ Status MoeStreamRunner::forward(const int64_t* ids, int n, int64_t pos, const st
     cache_->begin(static_cast<int>(i), eids.data(), eids.size(), eids.size() > static_cast<size_t>(topk_), slots,
                   pending);
     LK_RETURN_IF_ERROR(cache_->status());
-    if (predicts_ && !pred.empty() && i + 1 < mix_.size())
-      cache_->prefetch(static_cast<int>(i + 1), pred.data(), pred.size(), topk_);
+    const bool doPf = predicts_ && !pred.empty() && i + 1 < mix_.size();
+    if (doPf) cache_->prefetch(static_cast<int>(i + 1), pred.data(), pred.size(), topk_, deferPf ? 1 : 0);
     if (mixDone) {
       mixDone = false;  // mixed[0] already points at its output
     } else if (asyncMix_ && nc == 1) {
@@ -799,6 +806,7 @@ Status MoeStreamRunner::forward(const int64_t* ids, int n, int64_t pos, const st
       }
     }
     if (!cache_->finish(pending)) return Status::error("expert read failed");
+    if (doPf && deferPf) cache_->prefetch(static_cast<int>(i + 1), pred.data(), pred.size(), topk_, 2);
     rt::TensorView pool = poolBase;
     // (the storage size is rounded up to a page: the row width is the slot size, not size / slots)
     pool.shape = {cache_->slots(), static_cast<int64_t>(cache_->slotBytes())};
