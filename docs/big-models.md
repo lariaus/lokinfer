@@ -231,13 +231,13 @@ rounds, identical requests; Python driver, pf_read on. GPU busy / idle from Meta
 | KV reset, new prompt | 4-5 ms | 0 | theirs (fresh zeroed state tensors; negligible) |
 | Prefix reuse, multiturn-warm TTFT | 2149 ms | 2245 ms | ours, both reuse 1169 rows |
 | Prefill: expert wait / graphs | 3846 / 752 ms | (5.3 s total) | SSD-bound at ~6.5 GB/s: the expert wait is 82 % of our TTFT |
-| Prefill expert bytes | 27.9 GB | ~23.5 GB | theirs (+19 %): prefill prefetch + two levels read more |
+| Prefill expert bytes | 27.9 GB | ~23.5 GB | theirs (+19 %): prefill prefetch + two levels read more. 2026-12-22 re-measure (C++ driver, its direct-I/O counter): ours 7510 reads = the prompt's distinct experts from an empty cache; its 7032 reads + 938 reused from its load-time warm-up: a tie per needed expert |
 | Carry-over (2nd prompt TTFT) | -15 % | -8 % | ours (cold prefill keeps the decode-hot set) |
 | TTFT total | 4673 ms | 5545 ms | ours (0.84x) |
 | Decode GPU compute / token | 37.8 ms (idle 31.7) | 53.8 ms (idle 60.0) | ours (traces 21:58, TPOT 69.5 vs 113.7) |
 | Submit + completion wait + host glue / token | ~9.5 ms | ~57 ms incl. its I/O waits | ours (61 vs 171 command intervals) |
 | Exposed expert wait / token | 15.3 ms (23 % of TPOT) | inside the 57 ms | our biggest lever |
-| SSD bytes / token | 218 MB (65 reads) | 155 MB (46 reads) | theirs (+41 %): wrong prefetch guesses |
+| SSD bytes / token | 218 MB (65 reads) | 155 MB (46 reads) | theirs (+41 %): wrong prefetch guesses. 2026-12-22 C++ driver gate (1024 tokens): 35.2 reads = 118 MB / token, now ours (-24 %) |
 | Host-level copies + demotions | ~29 ms of reader-thread time / token | none | demotions (GPU -> host copies of evicted experts) run on the 4 SSD reader threads: ~20 % of their capacity |
 | Cache bookkeeping / token | 2.2 ms | inside its call | Python (C++ driver) |
 | Sampling (+ loop) / token | 0.13 ms | 0.20 ms | ours (negligible) |

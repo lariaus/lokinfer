@@ -1082,3 +1082,20 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
   4.25 -> 5.90 s (they start ~one block later); net wait -1.4 s, TPOT 43.47 vs 45.09 (not ABBA). Middle ground:
   pf_defer_rank R keeps the R most confident SSD prefetches immediate (router top-k is argmax order); ABCCBA sweep
   (defer all / defer rank>=3 / off) running.
+- 07:13 pf_defer_rank sweeps (gate, cooled cross-process, same tokens every arm): ABCCBA 1 (defer all / rank>=3 /
+  off): 42.68 / 43.44, 41.95 / 42.02, 42.30 / 42.58; ABCCBA 2 (rank 2 / 3 / 5): 42.58 / 42.15, 43.06 / 42.07,
+  42.22 / 41.90. Defer-all loses (prefetch-in-flight wait 3.1 -> 5.6-5.9 s eats the demand gain 8.3 -> 7.1-7.4 s);
+  the thresholds trade one wait for the other almost 1:1 and sit inside the ~1 ms batch-to-batch spread (rank 3 gave
+  41.95 then 43.06 in two batches). Long ABBA rank 5 vs off (8 arms) running to decide. Side check (stage B, prefill
+  expert bytes): answer-long's 256-row prompt needs 268 distinct experts per block = 7510 reads = 25.1 GB cold, the
+  same at pf_votes 1 / 2 / 3 (earlier sweep), so that is the floor for one cold pass; the component table's llama.cpp
+  "~23.5 GB" (~7030 reads) needs a direct re-measure (its own read counter) before calling stage B theirs.
+- 07:32 pf_defer + pf_defer_rank 5 ACCEPTED (mn5cpp 2a2e31f; 8-arm ABBA gates, same tokens): rank 5 42.08 / 44.26 /
+  42.20 / 42.11 vs off 42.18 / 42.94 / 43.31 / 43.40 (the 44.26 arm had a host-copy stall: 214 ms of host prefetch
+  wait vs ~50); every pair: SSD demand wait -0.45..-1.0 s, prefetch wait +0.1..+0.4 s. Median -2.2 %, mean -0.7 %;
+  decode only (TTFT unchanged). Default in the manifest.
+  Stage B re-measured directly (llama.cpp worker, exit stats `llama_moe_cache: direct I/O`): load alone reads 1606.5
+  MiB (a warm-up decode fills 504 experts of 3.1875 MiB, our slot size); load + answer-long cold (osl 1) reads
+  24020.95 MiB -> the prefill read 22414 MiB = 7032 experts and reused 938 from its cache (the warm-up's). It used
+  7970 experts; we read the 7510 distinct ones the prompt needs from an empty cache. Same bytes per needed expert:
+  the earlier "+19 % / +7 %" was its warm-up pre-filling the cache, not a better prefill. Stage B = tie.

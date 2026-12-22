@@ -219,7 +219,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
               [ ] next: demand reads first / fewer wasted prefetch reads (39 % wasted, they slow demand reads 2x).
                   Search online first: fMoE (pause prefetch on miss), SP-MoE cutoff, PreScope cost model.
                   [~] pf_defer: decode host-level prefetches at once, SSD prefetches only after the block's demand
-                      reads landed (fMoE-style demand first). In-process ABBA running.
+                      reads landed (fMoE-style demand first). Defer-all loses (+1.5 %); rank 5 ACCEPTED: 8-arm ABBA
+                      median -2.2 % / mean -0.7 %, same tokens, default ({t}, 2a2e31f).
+                  [x] stage B recheck ({t}): llama.cpp's direct-I/O counter: its prefill read 7032 experts + reused
+                      938 from its load-time warm-up; ours reads the 7510 distinct needed from an empty cache: tie.
           [x] round-to-round TTFT swing (05:05): SSD stalls (sustained-read test: 6.7 GB/s, one 2.8 GB/s second), not code.
           Search online first: n/a (harness config bug, found by reproducing through the worker protocol).
 - [ ] 4. THEN (user 22:08): once L3 is done and TTFT / TPOT completely crush llama.cpp -> switch to the MN5 server work
