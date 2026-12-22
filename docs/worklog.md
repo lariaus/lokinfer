@@ -3502,3 +3502,4 @@ Night (phone back, autonomous):
 - 2026-12-22 11:10-11:15 MN5 4c: server real-model gates 13 passed / 1 skipped (prefix copy impossible with recurrent state), pi E2E protocol test passes (tool call, thinking low, KV reuse). (10 min)
 - 2026-12-22 11:15-11:17 MN5 4c closed: real pi coding session on the 128k export (bash / read / edit / bash, parallel tool calls, fix correct, tests pass) in 24 s. (3 min)
 - 2026-12-22 11:18-11:46 MN5 4d/4e: bench/server/pi_task.py (pi coding tasks through both servers: lokinfer 28.5 / 30.5 s vs llama.cpp 48.7 / 77.9 s, all solved); sampled decode 86 -> 49 ms (sampler heapsort over 131k vocab -> min_p logit pre-filter); MN5 chat default = Mistral's recommended sampling. (28 min)
+- 2026-12-22 11:46-12:03 MN5 4d: pi tasks with matched sampling: 26.9 / 32.6 s vs llama.cpp 49.9 / 66.7 s, 12 / 12 solved; diaries + port details doc updated (user: keep docs and diaries updated continuously). (17 min)

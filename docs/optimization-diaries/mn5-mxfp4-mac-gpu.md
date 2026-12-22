@@ -1237,3 +1237,10 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
   filter on the logits first (l >= max + ln(min_p), as llama.cpp does), then sort the survivors; others std::sort.
   Sampled 48-61 ms = greedy. A top_k 1 control had hidden it (it takes the partial-sort-by-k path).
 - Lesson: check the counters before the theory; a control that changes the code path (top_k 1) is not a control.
+
+### 2026-12-22 11:47-12:03 pi tasks with matched sampling (both servers: temperature 1.0 / top_p 1.0 / min_p 0.005)
+| task (3 alternating rounds, all solved) | lokinfer median | llama.cpp median |
+|---|---|---|
+| fix-median (5 turns, ~229 output tokens on both) | 26.9 s | 49.9 s |
+| add-function (4 turns, ~420 output tokens) | 32.6 s | 66.7 s |
+- Same turns and output tokens on both engines: the gap is speed, not a different path through the task.

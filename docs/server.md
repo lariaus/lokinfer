@@ -311,6 +311,9 @@ pi runs small real coding tasks (fix a bug, add a function + tests) against each
 engines; per task: wall time, turns, solved (the task's own check), tokens. Outputs differ between engines (greedy
 splits at near-ties), so compare wall time per solved task with the turns next to it.
 
+MN5 (mn5-mxfp4-128k, both servers on the model's recommended sampling, 2026-12-22, 3 rounds, 12 / 12 solved):
+fix-median 26.9 s vs llama-server 49.9 s, add-function 32.6 vs 66.7 s (same median turns and output tokens).
+
 ### 6.5 Known limits and open items
 
 - **Two concurrent streams cost ~2x one on the 26B MoE.** `decode_b2` runs both rows in one forward, but the
