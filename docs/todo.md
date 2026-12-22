@@ -1012,8 +1012,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             same tokens.
             TODO (was): reference run with --moe-cache-cpu-share 0.1-0.3 (is llama.cpp at its best?); held-out check of any
             knob before it becomes a default.
-- [ ] MN5.21 doc sweep + full normal suite (step 16)
+- [x] MN5.21 doc sweep + full normal suite (step 16)
       Search online first: docs/how-to-port-model-details.md step 16 checklist.
+      Done 12:40: doc sweep (docs/models/mn5.md); normal suite green: unit 150 / 152 (2 skipped), lit 30 / 30, pytest
+      19037 passed / 5790 skipped (rest) + 18128 passed / 5479 skipped (kernels), 0 failed.
 
 ## lokinfer-server: OpenAI-compatible server for pi, Mac (SRV) (user, 2026-12-21 14:27; separate from MN5, run by
 ## background agents; C++ chosen by the user 15:01; worktree ~/i/lokinfer-server, branch server)

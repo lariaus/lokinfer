@@ -404,8 +404,8 @@
      "eta_hours": 4
     },
     {
-     "status": "todo",
-     "title": "MN5.21 doc sweep + full normal suite",
+     "status": "done",
+     "title": "MN5.21 doc sweep + full normal suite (green, 0 failed)",
      "eta_hours": 1
     }
    ]
@@ -454,7 +454,7 @@
    "phases": [
     "MN5"
    ],
-   "done": 23,
+   "done": 24,
    "total": 25
   },
   {

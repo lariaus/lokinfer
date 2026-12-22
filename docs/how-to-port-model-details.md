@@ -476,3 +476,8 @@ samples. Example: wav2vec2 (`models/wav2vec2/export.py`, `lk::speech::Wav2Vec2Ct
 diaries, the todo lists, then the **normal** test suite (`scripts/test.sh`: unit + lit + default pytest; split pytest
 into 2-3 processes by file to cut the wall time). Not the long / optional tiers (`--run-slow`, `--run-long`,
 megakernels): those run only in a pre-tag full test or when the user asks ([correctness-testing.md](correctness-testing.md)).
+
+Size the pytest workers to memory, not to cores: pytest workers keep what their test files allocate (GPU buffers,
+cached graphs) and grow to 6-9 GB each through the kernel files. On a 32 GB Mac two 6-worker runs at once (12
+workers) pushed swap to 19 GB and the disk to 0.7 GB free, because swap files live on the system disk. One run at a
+time with 6 workers is fine; the kernel tests are safest alone with 4. Watch disk free space and swap while it runs.
