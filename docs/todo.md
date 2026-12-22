@@ -279,7 +279,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             11:40 bench/server/pi_task.py (new): pi runs real coding tasks (fix a bug; add a function + tests) against
             each server, rounds alternating. Preliminary (lokinfer greedy vs llama-server's default sampling 0.8):
             12 / 12 solved; median wall fix-median 28.5 vs 48.7 s, add-function 30.5 vs 77.9 s. Re-run with both on the
-            model's recommended sampling: DONE 12:03 (both servers temperature 1.0 / top_p 1.0 / min_p 0.005, 3 rounds,
+            model's recommended sampling: DONE 11:57 (both servers temperature 1.0 / top_p 1.0 / min_p 0.005, 3 rounds,
             12 / 12 solved, same median turns and output tokens): fix-median 26.9 vs 49.9 s, add-function 32.6 vs 66.7 s
             (llama.cpp 1.9x / 2.0x slower). 4f: no losing cell.
       - [x] 4e sampled decode (pi's default temperature): measure the unpipelined CPU-sampling path on MN5, fix if it
