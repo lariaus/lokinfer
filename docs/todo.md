@@ -200,6 +200,19 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
           list (aligned MXFP4 layout, one dispatch per projection for all 10 experts + fused gate/up, concurrent
           encoders, pre-encoded command buffers gated by shared events). Search online first (done 04:23): llama.cpp
           kernel_mul_mv_id, MLX gather_qmv, arXiv 2610.31479 (Apple-silicon MoE), arXiv 2609.04244 (MonoMoE).
+          05:03 cb times (full speed): 51.4 ms / token = GPU busy 28.4 + idle 23.0 (0.155 ms before each of 28 mixers =
+          4.3 ms host round trip; FFN gaps = expert wait; last FFN + head 3.9 ms).
+          [x] early_mix: commit mix_{i+1} behind ffn_i (async, double-buffered outputs), wait after. Built 05:06, A/B 36
+              (gate sha + TPOT, on/off/off/on) running. Search online first (done 05:06): Apple forums 767853
+              (waitUntilCompleted ~0.12 ms on M2 Max), moeflux deferred MoE dispatch (one serial queue).
+              DONE 05:57 (mn5cpp 7797352): needed 2 runtime fixes (runAsync fell back to commit + wait: trailing
+              gpu_to_cpu sync, unbound offset-view outputs). Mixer gaps 0.15 -> 0.001 ms; TPOT -0.75 % (in-process
+              ABBA) / -1.7 %; same tokens; default on. The expert wait is now the exposed path.
+          [ ] next: the expert wait (~11-15 ms / token of idle): demand SSD misses after the id readback. Ideas:
+              start the demand reads from the PREDICTED ids before the readback (speculative begin), raise
+              prediction recall, GPU-side slot table so all-hit blocks skip the host. Search online first: MoE
+              expert prefetch recall (Pre-gated MoE, ProMoE, HOBBIT), llama.cpp moe cache prefetch.
+          [x] round-to-round TTFT swing (05:05): SSD stalls (sustained-read test: 6.7 GB/s, one 2.8 GB/s second), not code.
           Search online first: n/a (harness config bug, found by reproducing through the worker protocol).
 - [ ] 4. THEN (user 22:08): once L3 is done and TTFT / TPOT completely crush llama.cpp -> switch to the MN5 server work
       with pi: optimize serving MN5 through pi (lokinfer-server merged to main + the C++ driver).

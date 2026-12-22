@@ -141,6 +141,17 @@ measured like a kernel, on both engines, per scenario:
   prefill, `Executable::releaseArenas()` on every entry + `rt::trimStoragePool()` (MN5 runner `release_arenas`):
   GPU bytes flat across requests, TTFT unchanged. Before any record, run >= 3 mixed-shape requests in ONE process and
   watch `gpu_allocated_bytes()` and decode time per request: a single-request gate cannot see this.
+- **Measure the GPU idle per command buffer before tuning kernels (2026-12-22, MN5).** Record each command
+  buffer's GPU start / end at full speed (`C.gpu_record_cb_times` / `gpu_take_cb_times`, commit feedback; never the
+  serialized per-kernel profile, which inflated MN5 decode to 138 ms of kernels for a 27 ms token) and print, per
+  position in the token, the median gap before each buffer and its span. MN5: 51 ms / token = 28 GPU busy + 23 idle;
+  0.15 ms before each of the 28 mixers (host readback round trip), 0.02-2.2 ms before each FFN (expert wait).
+- **A queued command buffer can still wait on the host: check that runAsync really is async.** Two runtime
+  fallbacks made an MN5 `runAsync` synchronous without a word: a trailing `sync gpu_to_cpu` in the graph (commit +
+  wait inside the call) and an output that can't be written into the caller's buffer (a view at an offset of
+  another output's alloc: commit + wait + memcpy). Both now stay async (the sync is skipped when no CPU kernel
+  follows it; the output is copied on the GPU in the same buffer). The tell in the buffer times: a gap of the
+  host's wake-up size (~0.15 ms on M2 Max) before a buffer that was 'already queued'.
 - **Eviction policy is not the lever; capacity and pollution are.** Replay a real session trace
   (bench/models/mn5_trace.py + mn5_cache_sim.py --trace) before building a policy. LRU, llama.cpp's ClassLRU
   (frequency classes) and prefill bypass were within 0.2 pt of decode hits at every size; capacity moved it 64 -> 94 %.

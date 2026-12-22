@@ -1011,3 +1011,39 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
   Both swinging rows decode only 512 / 128 tokens right after a 1-2k-token prefill: the expert cache is full of
   prefill experts, decode starts cold. Next: in-process record order with prefill + decode stats (drift3), then the
   decode profile.
+- 04:56 serialized per-kernel decode profile (LOKINFER_PROFILE=1, 24-token difference): 137.7 ms of kernels per token
+  vs ~27 ms of real graph time, and per-token counts that don't match one forward (router x55): the serialize mode
+  (commit + wait per kernel, GPU clock dropping between) inflates every tiny decode kernel. Shares only, as a hint:
+  q8_0 trunk GEMVs 24 %, expert kernel 11.5 %, hyper-connection read / write 21 %, router logits + top-k 15 %. Not
+  used for decisions (playbook: per-op timers need >= ~4 ms of GPU work per call). Next: command-buffer GPU start /
+  end at full speed (commit feedback, docs/profiling.md "prof-lokinfer overhead"): GPU busy vs wall per token and
+  the gap before each of the 57 buffers.
+- 05:05 why balanced / prompt-long swing between rounds. In-process record order (drift3): the TIMED balanced
+  prefill waited 7206 ms on 8954 SSD loads (0.80 ms / load) vs 3854 ms on 9453 (0.41) in its warm-up; prompt-long
+  right after was normal (0.21). SSD test (sustained random 3.34 MB F_NOCACHE reads, 4 threads, 90 s): 6.7 GB/s,
+  -5 % after ~50 s, and ONE stall second at 80 s (2.77 GB/s) that a 20 s rest doesn't clear. So no thermal halving
+  (matches eclecticlight: SSD throttling hits writes); the swing = SSD stalls landing in a prefill (random, a few s).
+  Not ours to fix in code; the lever is fewer reads per prefill (host level hits, cache reuse) -> later.
+- 05:03 command-buffer GPU times at full speed (mn5_cb.py, answer-long prompt + 128 tokens, commit feedback):
+  decode window 51.4 ms / token = GPU busy 28.4 + idle 23.0; 57 buffers / token. Per position (medians): before
+  every mixer a fixed 0.155 ms gap (28 / token = 4.3 ms: FFN done -> host reads the expert ids -> cache begin ->
+  encode + commit the mixer; an empty waitUntilCompleted costs ~0.12 ms on M2 Max, Apple forums 767853); before
+  every FFN 0.015-2.2 ms (the expert wait); spans: mixer ~0.28 ms, FFN ~0.48 (0.71 with an attention layer inside),
+  start 1.29, last FFN + head 3.92. Lever 1 (research: moeflux deferred MoE dispatch, one serial queue): commit
+  mix_{i+1} right behind ffn_i (its input is ffn_i's output buffer on the GPU), then wait for ffn_i and read the ids:
+  the mixer runs while the host does the round trip.
+- 05:57 early_mix (mn5cpp 7797352): decode commits ffn_i async, then mix_{i+1} behind it (input = ffn_i's streams
+  on the GPU, double-buffered outputs + mixer buffers), then waits for ffn_i and reads the ids. First A/B (36):
+  nothing changed (on 42.37 / 43.69 vs off 41.96 / 42.29) and the buffer times still showed 0.148 ms before every
+  mixer, even with gpu.inflight 4: the FFN's runAsync was synchronous. Cause 1: outputs 1 / 4 (top-k ids, views at
+  an offset of the weights' alloc) can't be bound to caller memory -> runAsync fell back to commit + wait + memcpy;
+  fix: GpuContext::copyBuffer, the copy encoded in the same command buffer (buffers retained until it completes).
+  Then a tiny extra buffer per FFN still started 0.146 ms late: cause 2, the graph's trailing `sync gpu_to_cpu`
+  (commit + wait inside execute); fix: an async call skips a GPU->CPU sync that no CPU kernel follows. After both:
+  57 buffers / token again, the gap before each mixer 0.001 ms, cb view TPOT 50.7 -> 48.65. But the FFN gaps grew:
+  the expert-id readback -> cache begin -> SSD read path is now the exposed one (the mixer, 0.28 ms, only covers it
+  in all-hit blocks). TPOT: in-process ABBA (one loaded model, env re-read per forward; same tokens d333942cbce4)
+  median 48.80 vs 49.17 (-0.75 %), cross-process 42.9 vs 43.6 (-1.7 %); gate 8310f5bc3616 every arm. Accepted as
+  default (never worse; tokens identical); unit 148 / 148, Llama 1B pipeline tests 9 / 9 (pipelined == synchronous),
+  speech 7 / 7 runnable (15 need `transformers`, missing from the worktree venv). Next lever = the expert wait itself
+  (~11-15 ms / token): demand misses on the critical path after the readback.
