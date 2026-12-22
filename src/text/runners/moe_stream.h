@@ -182,6 +182,9 @@ class MoeStreamRunner {
                                                            const json::Value& stateSpec, rt::GpuContext* gpu);
   // ids[n] at positions pos .. pos + n - 1 (layer-major over chunks of runner.prefill_chunk rows); the last row's
   // logits f32[1, V] into `logits` (GPU-visible). kv: the session's state tensors (manifest kv_groups order).
+  // A prompt longer than prefill_window rows runs as consecutive windows (each one layer-major through every block;
+  // the session state carries over as between chat turns): the held activations (~80 KB / row: the f32[3, T, 3072]
+  // residual in + out, the mixer aux) stay bounded at the cost of one more expert sweep per window.
   Status forward(const int64_t* ids, int n, int64_t pos, const std::vector<rt::TensorView>& kv,
                  const rt::TensorView& logits);
   MoeStreamStats& stats() { return cache_->stats(); }
@@ -202,6 +205,9 @@ class MoeStreamRunner {
   std::vector<int> layerFirst_, layerCount_;  // a layer's state tensors in kv
   std::unique_ptr<ExpertCache> cache_;
   int topk_ = 10, chunk_ = 1024;
+  int window_ = 0;  // prefill_window rows (a multiple of chunk_); 0 = the whole prompt in one layer-major pass
+  Status forwardWindow(const int64_t* ids, int n, int64_t pos, const std::vector<rt::TensorView>& kv,
+                       const rt::TensorView& logits);
   bool predicts_ = true;
   // async_mix (MN5 L3.8 step 8): a one-chunk forward commits each block's mixer without waiting for it (runAsync into
   // mixBuf_, position in posBuf_); its FFN, committed once the experts are read, queues behind it on the GPU

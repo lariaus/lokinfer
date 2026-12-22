@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-22 09:15",
+ "updated": "2026-12-22 09:50",
  "items": [
   {
    "status": "doing",
@@ -356,6 +356,26 @@
     },
     {
      "title": "4f fix losing serving cells, re-record",
+     "status": "todo"
+    },
+    {
+     "title": "pi context size: 64k/128k/256k measured",
+     "status": "doing"
+    },
+    {
+     "title": "4c.1 capacity cost profiled (GPU equal)",
+     "status": "done"
+    },
+    {
+     "title": "prefill window: bound activation memory",
+     "status": "todo"
+    },
+    {
+     "title": "empty TPOT grows with KV capacity",
+     "status": "todo"
+    },
+    {
+     "title": "host_auto: subtract KV bytes",
      "status": "todo"
     },
     {

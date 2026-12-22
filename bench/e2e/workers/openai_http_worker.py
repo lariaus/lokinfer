@@ -191,6 +191,7 @@ class Engine:
             raise RuntimeError(f"HTTP {r.status}: {r.read()[:300]!r}")
         t_first = t_last = None
         parts, usage, timings, out_ids, finish = [], None, None, None, None
+        rparts: list = []  # reasoning deltas (a multi-turn replay sends them back as reasoning_content)
         while True:
             line = r.readline()
             if not line:
@@ -216,6 +217,7 @@ class Engine:
                     t_first = t_first or t
                     t_last = t
                     parts.append(d.get("content") or "")
+                    rparts.append(d.get("reasoning_content") or d.get("reasoning") or "")
                 if choice.get("finish_reason"):
                     finish = choice["finish_reason"]
         # drain the rest of the body (the chunked terminator after [DONE]) so the response is closed: http.client
@@ -241,8 +243,8 @@ class Engine:
                 "n_out": n_out if n_out is not None else len(out_ids or []), "output_ids": out_ids,
                 "output_ids_exact": exact, "cached_tokens": cached,
                 "prefilled_tokens": None if prompt_tokens is None or cached is None else prompt_tokens - cached,
-                "text": text, "finish": finish, "cold_supported": self.kind != "mlx", "server_timings": timings,
-                "resent": resent}
+                "text": text, "reasoning": "".join(rparts), "prompt_tokens": prompt_tokens, "finish": finish,
+                "cold_supported": self.kind != "mlx", "server_timings": timings, "resent": resent}
 
     def quit(self):
         if self.conn is not None:

@@ -1138,3 +1138,48 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
 - What paid off is written as a checklist for the next expert-streaming model in docs/big-models.md ("What beat
   llama.cpp end to end").
 - Next: MN5 serving through pi (todo MN5 item 4).
+
+### 2026-12-22 09:14-09:29 serving through pi: first steps (todo item 4)
+- mn5-cpp merged to main (clean); lokinfer-server had no Mistral tool-call parser: added tool_format "mistral"
+  ([TOOL_CALLS]NAME[ARGS]{...}, the v11+ layout that vLLM's mistral parser documents), unit tests green.
+- pi needs a bigger context than the 8448 export: the runner's context is the export's capacity, so a 32k folder was
+  exported (11 MB: every weight referenced in the fold). KV is only 10 KB / token (8 DSA layers; the GDP layers have a
+  fixed state): 0.34 GB at 32k, 1.3 GB at 128k.
+- Capacity is not free: answer-long ABBA, same tokens, same cache (3291 host slots, same SSD loads): TPOT 40.2 / 40.0
+  (8448) vs 43.2 / 43.8 ms (32k), wait_ms +2-3 s per 1024 tokens. The indexer score + select kernels are bounded by
+  pos (checked in the dispatch and the Metal loops), so something else scales with the allocation: per-buffer GPU
+  times next (mn5_cb, ABBA).
+- host_auto sizes the host level at load and ignores the session's KV (allocated later): fine up to ~150-200k
+  tokens (KV inside the 4 GB headroom), to fix before bigger contexts (todo).
+- 09:36 per-buffer GPU times (mn5_cb, ABBA, warm cache) 8448 vs 32k: GPU busy 28.35 / 25.80 vs 25.96 / 25.96 ms per
+  token, TPOT 49.07 / 45.82 vs 46.86 / 47.22. No kernel scales with the capacity; the cold A/B's +8.5 % sat in the
+  expert wait with identical load counts. Next: the context-size bench (64k / 128k / 256k exports, empty + 75 % filled
+  with real text, ABBA on the empty TPOT) answers both this and the user's "which context size for pi".
+
+### 2026-12-22 09:38-09:50 context-size bench (64k / 128k / 256k exports; user: "let's measure")
+| export | empty TPOT ms (tok/s) | filled prompt | prefill | filled TPOT ms (tok/s) |
+|---|---|---|---|---|
+| 8448 | 52.0 (19.2) | - | - | - |
+| 64k | 56.9 (17.6) | 48 000 | 100 s, 478 tok/s | 35.3 (28.4) |
+| 128k | 60.2 (16.6) | 96 000 | 210 s, 457 tok/s (swapping) | 39.4 (25.4) |
+| 256k | not run | 192 000 | stopped (would need ~15 GB of activations) | - |
+- Empty = 256-token answer-long prompt, 256 tokens out, cold expert cache (higher than the 1024-token records). Decode
+  after a long prompt is faster than empty: the prefill has loaded most experts.
+- Two problems found. (1) Layer-major prefill keeps the whole prompt's residual stream (f32[3, T, 3072], in + out,
+  + aux): ~80 KB / token -> 7-8 GB for 96k tokens -> heavy swap (vm_stat: 100-400k swapouts / 10 s, 09:45-09:48).
+  The fix is a bounded window (FlexGen's block-size trade-off: activation memory vs weight reloads). (2) The empty
+  TPOT grows with the KV allocation (+9.5 % 64k, +16 % 128k) though decode only reads filled rows: suspected wired /
+  resident KV pages (same effect as the release_arenas finding). Both before the 256k decision.
+
+### 2026-12-22 09:50-10:07 bounded prefill window + how to measure context speed
+- The user corrected the method: "long context" is not "long prompt" (a pi turn appends a few hundred to ~15k tokens
+  over a held context; pi truncates every tool result to 2000 lines / 50 KB). Research pass (llama-bench -d, PR 13096;
+  llama-benchy --enable-prefix-caching; vLLM / SGLang multi-turn and agentic-trace benches; LMCache / TraceLab agent
+  traces): measure at context DEPTH (filled untimed), time a follow-up turn over the cached context; bench/server/
+  depth.py does that through both servers' OpenAI endpoints, with real text (MoE routing depends on content).
+- prefill_window (runner): prompts longer than the window run as consecutive layer-major windows. Bit-exact at window
+  1024 (prompt-long / prompt-xl / chat-short shas unchanged). 48k-token prompt on the 64k export: unbounded 104.0 s
+  with 1.59M pages swapped out, window 16k 95.4 s and none, 32k 108.6 s: default 16384 (the swap cost more than the
+  extra expert sweeps). host_auto now subtracts the session's state bytes (KV at the export's capacity).
+- The 256-token cold "empty" runs are noisy (same 64k folder: 46.9 / 57.8 ms; one 620 ms outlier while swap was read
+  back): the empty-context capacity effect is re-measured by the depth sweep with repetitions, not from these.

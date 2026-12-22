@@ -43,7 +43,18 @@ MODELS = {
                                     "gguf": "~/.cache/huggingface/hub/models--unsloth--gemma-4-26B-A4B-it-qat-GGUF/snapshots/"
                                             "7b92b5b28818151e8669af2e45e88d6086f490dd/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
                                     "mlx": "{baselines}/models-e2e/gemma-4-26b-a4b-it-qat-q4_0", "eos": [1, 106, 50]},
+    # Mistral 5 Nano MXFP4, experts streamed from SSD (no MLX engine). lokinfer: the 32k-capacity export (the runner's
+    # context is the export's capacity); llama-server: the MN5 checkout (NemoChonk + MoE cache) with the same expert
+    # settings as the in-process E2E engine (llamacpp.knobs.json mac-gpu/mn5: -cmoe --no-repack, 10 GB MoE cache)
+    "mn5-mxfp4-32k": {"ctx": 20480,
+                      "gguf": "~/.cache/huggingface/hub/models--ggml-org--NemoChonk-Nano-95B-A7B-Preview-GGUF/snapshots/"
+                              "f3fb9c7ea5b4f026692ac12c81666e7692a6ed2b/NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf",
+                      "llama_bin": "{baselines}/llama.cpp-mn5/build/bin/llama-server",
+                      "llama_extra": ["-cmoe", "--no-repack", "--moe-cache-mib", "10000"], "eos": [2]},
 }
+# the same model at larger contexts (bench/server/depth.py): lokinfer's export capacity = the context
+for _c in (65536, 131072, 262144):
+    MODELS[f"mn5-mxfp4-{_c // 1024}k"] = {**MODELS["mn5-mxfp4-32k"], "ctx": _c}
 
 
 def engine_knobs(model: str, slots: int) -> dict:
@@ -56,14 +67,14 @@ def engine_knobs(model: str, slots: int) -> dict:
         # -np splits -c across the slots (each slot ctx); f16 KV, flash attention, batch / ubatch 2048 as the E2E
         # knobs
         "llama": {"kind": "llama", "served_model": model, "ready_s": 600,
-                  "launch": ["{baselines}/llama.cpp-e2e/build-server/bin/llama-server", "-m", m["gguf"], "--port",
-                             "{port}", "-ngl", "999", "-fa", "on", "-ctk", "f16", "-ctv", "f16", "-c",
-                             str(slots * ctx), "-b", "2048", "-ub", "2048", "-t", "4", "-np", str(slots), "--jinja",
-                             "--no-webui"]},
+                  "launch": [m.get("llama_bin", "{baselines}/llama.cpp-e2e/build-server/bin/llama-server"), "-m",
+                             m["gguf"], "--port", "{port}", "-ngl", "999", "-fa", "on", "-ctk", "f16", "-ctv", "f16",
+                             "-c", str(slots * ctx), "-b", "2048", "-ub", "2048", "-t", "4", "-np", str(slots),
+                             "--jinja", "--no-webui", *m.get("llama_extra", [])]},
         # default prompt cache (10 entries) and default batching (mlx_lm.server batches concurrent requests itself)
         "mlx": {"kind": "mlx", "served_model": "default_model", "eos_bias": m["eos"], "ready_s": 600,
                 "launch": ["{baselines}/mlx-lm-venv/bin/python", "{root}/bench/server/mlx_server_launch.py", "--model",
-                           m["mlx"], "--port", "{port}", "--max-tokens", "4096", "--log-level", "WARNING"]},
+                           m.get("mlx", ""), "--port", "{port}", "--max-tokens", "4096", "--log-level", "WARNING"]},
     }
 
 

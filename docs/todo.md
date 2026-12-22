@@ -255,12 +255,70 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       - [ ] 4c MN5 behind lokinfer-server: load (1 slot: one expert cache, never weights twice), greedy ids via HTTP =
             the pipeline, tool calls round-trip through the template, pi end to end (read / edit / bash session).
             Search online first: pi models.json custom OpenAI provider, llama-server --jinja Mistral tool handling.
+            09:37 found: the server maps reasoning_effort to enable_thinking only; MN5's template reads its own
+            reasoning_effort (low / high / max, default high, anything else raises): pi's thinking level does nothing on
+            MN5. Fix: manifest "reasoning_effort_map" (none / minimal / low -> low, medium / high -> high, xhigh -> max)
+            applied by the server into the template kwargs (= vLLM's --reasoning-effort-map for low / high / max
+            templates, docs.vllm.ai features/reasoning_outputs; vLLM issue 38560: Mistral Small 4's template reads the
+            same variable). Gates: the tool round trip's 128 tokens may end inside
+            MN5's thinking (effort high by default): run it with effort low on MN5.
       - [ ] 4d serving perf vs llama-server (same GGUF, same moe cache budget) through the HTTP bench worker: pi-shaped
             prompts (pi system prompt + tools, multi-turn prefix reuse): TTFT cold / warm, TPOT. Search online first:
             llama-server slot prompt cache / cache_reuse, vLLM benchmark_serving multi-turn.
       - [ ] 4e sampled decode (pi's default temperature): measure the unpipelined CPU-sampling path on MN5, fix if it
             loses. Search online first: llama.cpp GPU sampling (backend sampler), MLX sampling on device.
       - [ ] 4f optimize every serving cell that loses, re-record.
+      - [ ] context size for pi (user 09:31: "128k context size seems nice, 256k would be even better ... How are
+            these things decided?"): pi auto-compacts at contextWindow - 16384 and keeps ~20k recent tokens (pi
+            docs/compaction.md), so 32k compacts almost every turn: >= 64k. After 4c.1 + the host_auto fix: export 64k /
+            128k / 256k, measure TPOT / TTFT empty + filled, host slots left, one pi session with a compaction; expected
+            default 128k (user 09:32: "I'm thinking the same, but let's measure"; 09:32: report TPOT + tok/s for each size).
+            User 09:53: "we're talking about long context right? not long prompts": fill the context the pi way
+            (many turns of a few k tokens, prefix reuse) and measure the next answer's TTFT / TPOT; keep one big-prompt
+            case only as the worst case (cache miss: the whole conversation re-read at once). Turn sizes: 1k (typical:
+            message / small tool result) and 8k (a big file read) on top of held contexts 0 / 32k / 64k / 128k / 240k
+            (bench/server/depth.py: untimed setup turns, then one timed turn with prefix reuse). pi truncates every
+            tool result to 2000 lines / 50 KB (DEFAULT_MAX_LINES / DEFAULT_MAX_BYTES in pi's dist): <= ~12-15k tokens per
+            turn; a 96k single input = a cache miss (whole conversation re-read) or a huge paste only (user 09:55: "is
+            it common to have a 96k input?" -> no). User 09:56: "please research instead first" (how people bench
+            speed at larger context sizes): no context bench before the research pass (agent running 09:56).
+            09:59 research done, METHOD DECIDED (user: "decide the best way to bench and get meaningful numbers"):
+            llama-bench depth convention (-d: context filled untimed, then the timed run; labels pp2048 @ dD / tg128 @
+            dD; maintainers' sweep 0 / 4k / 8k / 16k / 32k, llama.cpp discussion 16578, PR 13096) through both servers'
+            OpenAI endpoints like llama-benchy --enable-prefix-caching (load the context, time only the follow-up):
+            depths 0 / 4k / 8k / 16k / 32k / 64k / 128k (+ ~240k for the 256k decision); per depth decode tok/s, TTFT of a
+            2048-token append, cold full re-read at 32k / 64k / 128k (cache-miss case); REAL text (MoE routing and so
+            expert loading depend on content: random ids would fake the cache behavior); lokinfer-server vs
+            llama-server (same GGUF, MoE cache 10 GB); peak memory; warm-up + repetitions. Agent sessions for the
+            shapes: LMCache agentic traces (context 14-37k, output ~100-220), TraceLab, SGLang agentic-trace. Search online first: pi compaction settings, llama.cpp / LM Studio defaults for agent contexts.
+      - [ ] 4c.1 capacity cost: the 32k export = TPOT 43.2 / 43.8 vs 40.2 / 40.0 ms (8448), same tokens, same cache
+            (3291 host slots, same SSD loads); wait_ms +2-3 s / 1024 tokens. Indexer score / select kernels are bounded by
+            pos (checked). Find the kernel / copy that scales with the capacity (prof-lokinfer counters on decode).
+            09:36 per-buffer GPU times (mn5_cb ABBA, warm cache): GPU busy 28.35 / 25.80 (8448) vs 25.96 / 25.96 ms/token
+            (32k), TPOT 49.07 / 45.82 vs 46.86 / 47.22: the GPU work does not scale with the capacity; the cold A/B's
+            gap sat in the expert wait with identical loads (machine state, not the allocation). Settled by the
+            context-size bench (empty TPOT 8448 -> 256k, ABBA) running 09:37.
+            Search online first: llama.cpp KV view sizing (n_kv padded to used cells), Metal buffer residency / heap size.
+      - [ ] long-prompt prefill memory (09:50, context-size bench): layer-major prefill holds the whole prompt's
+            residual stream (f32[3, T, 3072] = 36.9 KB / token, in + out, + mix_shared aux 7.7 KB / token): a 96k prompt
+            = ~7-8 GB -> heavy swap during the 128k filled run (swap 1.4 -> 2.55 GB, 100-400k swapouts / 10 s); the 256k
+            filled arm (192k prompt, ~15 GB) was stopped before it started. Fix: a bounded layer-major window (super-
+            chunks of 16-32k tokens through all blocks; each extra window re-reads ~48 GB of experts, ~7 s), window
+            picked from the available memory at run time. Search online first: FlexGen zig-zag block schedule
+            (activation memory vs weight reloads), llama.cpp ubatch / n_batch memory, MoE-Lightning CGOPipe.
+      - [ ] empty-context capacity cost (context-size bench, 256-token answer-long, cold): TPOT 52.0 (8448) / 56.9 (64k)
+            / 60.2 ms (128k): grows with the KV allocation although decode reads only the filled rows (GPU busy equal in
+            mn5_cb). Suspect the KV in the queue's residency set (wired, 0.6 / 1.3 GB) like the release_arenas finding
+            (0.5-1 GB more resident -> graph / token 30 -> 39 ms). Fix candidates: KV allocated in growing chunks, or
+            outside the residency set. Also the indexer score scratch f32[chunk, capacity] (0.5 GB / DSA segment at 128k).
+      - [ ] host_auto ignores the KV / state bytes (sized at load, KV allocated per session after): harmless <= 32k
+            (0.3 GB), at 256k+ the KV eats the 4 GB headroom -> swap. Subtract the session's state bytes x slots.
+            (user 09:27: "long text => shrink expert cache, sounds great"; 09:29: "I have 32GB free in theory. But in practice no, other things are running": keep the 4 GB headroom for the user's apps). Search online first: llama.cpp --fit / moe
+            cache fit with n_ctx.
+      - [-] DROPPED (user 09:24: "dont worry about that let's move on"). L3 record 5 early llama.cpp divergence (user 09:22 asked "is it bad?"): llama.cpp leaves our greedy ids at
+            token 1 (prompt-xl), 3 (balanced, prompt-long); 88-286 on the others. Ours = goldens. Check each split is a
+            near-tie (llama.cpp's token = our #2, margin < NEAR_TIE) as in MN5.18; else find the engine at fault.
+            Search online first: llama.cpp MXFP4 / Metal non-determinism issues on long prompts, docs/correctness-testing.md.
 
 - [x] MN5.0 plan + todo + dashboard + research (18:30: plan doc docs/impl-notes/mn5-port-plan.md; GGUF header parsed:
       40 blocks, experts MXFP4 bit-exact, trunk Q8_0 re-quantized from BF16, experts 47.9 GB / rest 5.45 GB; forward pass

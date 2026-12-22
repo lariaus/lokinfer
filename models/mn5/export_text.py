@@ -125,6 +125,10 @@ def export(out: Path | None = None, capacity: int | None = None, mix_shared: boo
                 # decode keeps 0.5-1 GB more in the queue-attached residency set and TPOT drifts up request after
                 # request (graph / token 30 -> 39 ms after 1-2k-token prompts; L3 re-record TPOT 69-79 vs 42 alone)
                 "release_arenas": True,
+                # 12-22: a prompt longer than this runs as consecutive layer-major windows (the held activations are
+                # ~80 KB / row): 48k-token prompt, 64k export: unbounded 104.0 s + 1.59M pages swapped out, 16k 95.4 s
+                # and no swap, 32k 108.6 s (bit-exact tokens at any window, a multiple of prefill_chunk)
+                "prefill_window": 16384,
                 # 12-22: decode commits block i+1's mixer right behind block i's FFN (both async) and only then waits
                 # for the FFN's expert ids: the mixer hides the readback round trip (cb gaps before the 28 mixers 0.15 ->
                 # 0.001 ms). In-process A/B (same tokens): TPOT median -0.75 %, cross-process -1.7 %, cb view -4 %.

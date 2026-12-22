@@ -3493,3 +3493,6 @@ Night (phone back, autonomous):
 - 2026-12-22 08:58 MN5: L3 RECORD 5 (C++ eda6013): 12 / 12 ours, TPOT 0.24-0.37x (rec 4 0.39-0.57x), TTFT 0.16-0.71x; mn5cpp b32135c (~37 min)
 - 2026-12-22 09:10 MN5: exact per-expert decode down (L1 -10 %, tokens change, TPOT flat alone); cb view after mix_shared: 12.6 ms/token idle before FFNs; next = expert split graphs
 - 2026-12-22 09:10-09:13 MN5 L3 closed by the user ("and I approve for L3") on RECORD 5 (12 / 12, TTFT 0.16-0.71x, TPOT 0.24-0.37x); docs: big-models.md checklist "What beat llama.cpp end to end" + transformer details pointer for expert-streaming models; todo items 1-3, MN5.15 / 17 / 20 closed; item 4 (MN5 serving through pi) started. (3 min)
+- 2026-12-22 09:14-09:29 MN5 serving: merge mn5-cpp -> main, Mistral tool-call parser + tests, 32k export, capacity A/B (32k = TPOT +8.5 %, same cache), profiling it. (16 min)
+- 2026-12-22 09:29-09:50 MN5 context-size bench (64k / 128k exports measured, 256k stopped: prefill activations swap), two fixes planned: bounded layer-major prefill window, KV allocation cost. (21 min)
+- 2026-12-22 09:50-10:07 MN5: research on context-speed benchmarking (llama-bench depth convention), bench/server/depth.py, prefill_window 16k (bit-exact, no swap, faster), host_auto counts the KV. (17 min)

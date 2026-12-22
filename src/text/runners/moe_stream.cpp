@@ -552,6 +552,11 @@ Expected<std::unique_ptr<MoeStreamRunner>> MoeStreamRunner::create(const json::V
   m.exe_ = std::move(exe);
   m.topk_ = static_cast<int>(r["top_k"].asInt(10));
   m.chunk_ = static_cast<int>(r["prefill_chunk"].asInt(1024));
+  {
+    const char* v = std::getenv("LOKINFER_MN5_PREFILL_WINDOW");
+    const int w = v ? std::atoi(v) : static_cast<int>(r["prefill_window"].asInt(0));
+    m.window_ = w > 0 ? std::max(1, w / m.chunk_) * m.chunk_ : 0;
+  }
   m.predicts_ = r["predicts_next"].kind != json::Value::Kind::Bool || r["predicts_next"].boolean;
   m.gpu_ = gpu;
   {
@@ -621,9 +626,18 @@ Expected<std::unique_ptr<MoeStreamRunner>> MoeStreamRunner::create(const json::V
   // an idle 32 GB Mac). LOKINFER_MN5_HOST_GB forces a size.
   double hostGb = gbKnob("host_gb", "LOKINFER_MN5_HOST_GB", 6.0);
   if (!std::getenv("LOKINFER_MN5_HOST_GB") && ec["host_auto"].kind == json::Value::Kind::Bool && ec["host_auto"].boolean) {
+    // a session's state (DSA KV at the export's capacity + the GDP states) is allocated after this sizing: count it
+    // here, so a long-context export gives up host-level room instead of eating the headroom kept for other apps
+    double stateGb = 0;
+    for (const auto& L : stateSpec.array)
+      for (const auto& t : L["tensors"].array) {
+        double n = t["dtype"].asString() == "f32" ? 4 : 2;
+        for (const auto& d : t["shape"].array) n *= static_cast<double>(d.asInt());
+        stateGb += n / 1e9;
+      }
     const double avail = availableGb();
     if (avail > 0)
-      hostGb = std::clamp(avail - static_cast<double>(nSlots) * static_cast<double>(slot) / 1e9 -
+      hostGb = std::clamp(avail - static_cast<double>(nSlots) * static_cast<double>(slot) / 1e9 - stateGb -
                               ec["host_headroom_gb"].asDouble(4.0),
                           std::min(ec["host_min_gb"].asDouble(2.0), hostGb), hostGb);
   }
@@ -672,6 +686,14 @@ Status MoeStreamRunner::call(Seg& s, std::vector<rt::TensorView>& in, std::vecto
 // Chunks go through each block in order: the state sees the same sequence as a chunk-by-chunk forward.
 Status MoeStreamRunner::forward(const int64_t* ids, int n, int64_t pos, const std::vector<rt::TensorView>& kv,
                                 const rt::TensorView& logits) {
+  if (window_ <= 0 || n <= window_) return forwardWindow(ids, n, pos, kv, logits);
+  for (int b = 0; b < n; b += window_)  // every window writes the logits row: the last one's stays
+    LK_RETURN_IF_ERROR(forwardWindow(ids + b, std::min(window_, n - b), pos + b, kv, logits));
+  return Status::ok();
+}
+
+Status MoeStreamRunner::forwardWindow(const int64_t* ids, int n, int64_t pos, const std::vector<rt::TensorView>& kv,
+                                      const rt::TensorView& logits) {
   ++stats().forwards;
   MoeStreamStats& S = stats();
   const bool pre = n > 1;
