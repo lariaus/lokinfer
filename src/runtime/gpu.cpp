@@ -267,6 +267,15 @@ void GpuContext::setKeepAlive(double s) {
   if (s > 0 && !heartbeat_.joinable()) startHeartbeat();
 }
 
+void GpuContext::setDetach(size_t minBytes) {
+  std::lock_guard<std::recursive_mutex> lock(mu_);
+  sideMinBytes_ = minBytes;
+  // the documented route (useResidencySet per command buffer); LOKINFER_GPU_DETACH_PERCB=0 keeps the side set only
+  // requested resident (experiments)
+  const char* e = std::getenv("LOKINFER_GPU_DETACH_PERCB");
+  sidePerCb_ = minBytes > 0 && (!e || std::atoi(e) != 0);
+}
+
 void GpuContext::startHeartbeat() {
   heartbeat_ = std::thread([this] {
     while (!heartbeatStop_.load(std::memory_order_relaxed)) {

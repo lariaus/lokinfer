@@ -105,7 +105,15 @@ def export(out: Path | None = None, capacity: int | None = None, mix_shared: boo
             "add_bos": False,  # the template writes its own <s>
             "stop_ids": [int(meta["tokenizer.ggml.eos_token_id"])],
             "reasoning": REASONING,
-            "tool_format": "mistral",  # the server's tool-call parser: [TOOL_CALLS]NAME[ARGS]{...} (lokinfer/text/output_parser.h)
+            "tool_format": "mistral",
+            # OpenAI reasoning_effort -> the template's levels (low / high / max; the template raises on others), like
+            # vLLM's --reasoning-effort-map; the server applies it (src/server/text_engine.cpp)
+            "reasoning_effort_map": {"none": "low", "minimal": "low", "low": "low", "medium": "high", "high": "high",
+                                     "xhigh": "max", "max": "max"},  # the server's tool-call parser: [TOOL_CALLS]NAME[ARGS]{...} (lokinfer/text/output_parser.h)
+            # 12-22: big allocations (trunk, expert pool, KV) in a residency set attached per command buffer, not to
+            # the queue: past ~13 GB wired macOS 27 re-wires a queue set before every submit (TPOT 128k 88 -> 55 ms,
+            # 256k 362 -> 58 ms; 8448 unchanged)
+            "runtime_settings": {"gpu.detach_min_mb": 64},
             "graphs": graphs,
             "runner": {
                 "kind": "moe_stream",

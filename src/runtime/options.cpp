@@ -41,6 +41,11 @@ const std::vector<RuntimeSetting>& runtimeSettings() {
       {"gpu.keep_alive_s", "LOKINFER_GPU_KEEP_ALIVE_S", "process",
        "seconds after the last GPU commit during which a heartbeat re-requests residency every 5 ms (macOS unwires an "
        "idle residency set after ~1 s; llama.cpp's fix); 0 = off (default 180)"},
+      {"gpu.detach_min_mb", "LOKINFER_GPU_DETACH_MIN_MB", "process",
+       "GPU allocations of at least N MB created after this model's load go into a second residency set attached to "
+       "each command buffer instead of the queue's set. macOS 27 re-wires a whole queue-attached set before the next "
+       "command buffer once part of it lapsed: past ~13 GB wired every submit pays it (MN5 at 256k context: TPOT 362 -> "
+       "58 ms with 64). 0 = one queue set (default; model folders set it through manifest runtime_settings)"},
       {"gpu.resident_chunk_mb", "LOKINFER_GPU_RESIDENT_CHUNK_MB", "process",
        "environment only (read when the GPU context is created): host-allocated GPU buffers are committed + requested "
        "resident every N MB as they are created, so multi-GB weight loads are wired as they go instead of being packed "

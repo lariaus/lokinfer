@@ -248,7 +248,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       12-22 09:13 START (user: "you can keep going to the next tasks"): read SRV + server worktree state, research,
       merge mn5-cpp + server into main, then measure / optimize MN5 serving through pi.
       - [x] 4a merge: server was already in main (0ed166d); mn5-cpp merged 09:14 (502595e, clean merge-tree).
-      - [~] 4b Mistral tool-call parser (tool_format "mistral": [TOOL_CALLS]NAME[ARGS]{...}, parallel calls, streamed
+      - [x] 4b Mistral tool-call parser (tool_format "mistral": [TOOL_CALLS]NAME[ARGS]{...}, parallel calls, streamed
             args, cut-off / bad-name / tool_choice none) + Catch2 tests; MN5 export + manifest get "tool_format".
             Search online first: vLLM mistral_tool_parser (v11+ name + args layout), llama.cpp common/chat.cpp Mistral
             paths, the MN5 chat template's tool blocks.
@@ -262,6 +262,9 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             templates, docs.vllm.ai features/reasoning_outputs; vLLM issue 38560: Mistral Small 4's template reads the
             same variable). Gates: the tool round trip's 128 tokens may end inside
             MN5's thinking (effort high by default): run it with effort low on MN5.
+            DONE 12-22 10:12: reasoning_effort_map in the export + installed manifests; openai.cpp passes the effort
+            itself into the template kwargs (an explicit chat_template_kwargs value wins), text_engine.cpp maps it (an
+            unmapped value -> the template default); unit test; lokinfer_server_tests 45 / 45. Real-model gates next.
       - [ ] 4d serving perf vs llama-server (same GGUF, same moe cache budget) through the HTTP bench worker: pi-shaped
             prompts (pi system prompt + tools, multi-turn prefix reuse): TTFT cold / warm, TPOT. Search online first:
             llama-server slot prompt cache / cache_reuse, vLLM benchmark_serving multi-turn.
@@ -299,19 +302,29 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             gap sat in the expert wait with identical loads (machine state, not the allocation). Settled by the
             context-size bench (empty TPOT 8448 -> 256k, ABBA) running 09:37.
             Search online first: llama.cpp KV view sizing (n_kv padded to used cells), Metal buffer residency / heap size.
-      - [ ] long-prompt prefill memory (09:50, context-size bench): layer-major prefill holds the whole prompt's
+      - [x] long-prompt prefill memory: DONE 12-22 (919e5d0, prefill_window 16384: 48k prompt 0 swapouts, 95.4 vs 104.0 s, bit-exact). (09:50, context-size bench): layer-major prefill holds the whole prompt's
             residual stream (f32[3, T, 3072] = 36.9 KB / token, in + out, + mix_shared aux 7.7 KB / token): a 96k prompt
             = ~7-8 GB -> heavy swap during the 128k filled run (swap 1.4 -> 2.55 GB, 100-400k swapouts / 10 s); the 256k
             filled arm (192k prompt, ~15 GB) was stopped before it started. Fix: a bounded layer-major window (super-
             chunks of 16-32k tokens through all blocks; each extra window re-reads ~48 GB of experts, ~7 s), window
             picked from the available memory at run time. Search online first: FlexGen zig-zag block schedule
             (activation memory vs weight reloads), llama.cpp ubatch / n_batch memory, MoE-Lightning CGOPipe.
-      - [ ] empty-context capacity cost (context-size bench, 256-token answer-long, cold): TPOT 52.0 (8448) / 56.9 (64k)
+      - [x] empty-context capacity cost: ROOT CAUSE 12-22 10:40 = macOS 27 GPU residency, not the KV reads. Every
+            allocation sat in the ONE queue-attached residency set; past ~13 GB wired, macOS re-wires the whole set
+            before each command buffer (sample: 69 % of decode time in IOGPUCommandQueueSubmitCommandBuffers, ~6 ms
+            before each of the 57 buffers / token at 256k; GPU idle). Same as MoltenVK issue 2890 (13.7 GiB), slipstream
+            PR 1 (split capped sets), oMLX issue 5996. Not memory: a forced 4 GB host level (1 GB free) was as slow.
+            Fix: gpu.detach_min_mb 64 (allocations >= 64 MB in a second set attached per command buffer; manifest
+            runtime_settings). mn5_cb TPOT: 128k 88 -> 55, 256k 362 -> 58-61 ms; ABAB x 3 (user ~10:38: "only worth
+            if it doesn't hurt perf for 128k or less"): 8k 52.3 -> 52.2, 32k 53.1 -> 52.7 ms = equal. ACCEPTED 10:45. Also: host_auto counts only reclaimable memory (free +
+            speculative + purgeable + file-backed inactive) and work_gb 2.0 (arenas measured +1.0-2.7 GB).
+            Search online first (done): MoltenVK 2890, slipstream PR 1, oMLX 5996, Apple "residency sets" doc.
+      - [ ] (old notes) empty-context capacity cost (context-size bench, 256-token answer-long, cold): TPOT 52.0 (8448) / 56.9 (64k)
             / 60.2 ms (128k): grows with the KV allocation although decode reads only the filled rows (GPU busy equal in
             mn5_cb). Suspect the KV in the queue's residency set (wired, 0.6 / 1.3 GB) like the release_arenas finding
             (0.5-1 GB more resident -> graph / token 30 -> 39 ms). Fix candidates: KV allocated in growing chunks, or
             outside the residency set. Also the indexer score scratch f32[chunk, capacity] (0.5 GB / DSA segment at 128k).
-      - [ ] host_auto ignores the KV / state bytes (sized at load, KV allocated per session after): harmless <= 32k
+      - [x] host_auto ignores the KV / state bytes: DONE 12-22 (919e5d0, state bytes subtracted). (sized at load, KV allocated per session after): harmless <= 32k
             (0.3 GB), at 256k+ the KV eats the 4 GB headroom -> swap. Subtract the session's state bytes x slots.
             (user 09:27: "long text => shrink expert cache, sounds great"; 09:29: "I have 32GB free in theory. But in practice no, other things are running": keep the 4 GB headroom for the user's apps). Search online first: llama.cpp --fit / moe
             cache fit with n_ctx.

@@ -97,6 +97,7 @@ TEST_CASE("openai: thinking switches", "[server][openai]") {
                "chat_template_kwargs":{"enable_thinking":false,"preserve_thinking":true,"other":1}})"),
       r));
   CHECK_FALSE(r.templateKwargs["enable_thinking"].boolean);  // the explicit kwarg wins
+  CHECK(r.templateKwargs["reasoning_effort"].asString() == "high");  // the effort itself (the model maps it)
   CHECK(r.templateKwargs["preserve_thinking"].boolean);
   CHECK(r.templateKwargs["other"].asInt() == 1);  // any key reaches the template (S4: date_string)
   CHECK(parseChatRequest(parse(R"({"messages":[{"role":"user","content":"x"}],

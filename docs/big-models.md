@@ -239,6 +239,27 @@ GPU idle / host round trips, decode compute, sampling + detokenize, per-token ho
 the reference's that is a non-negligible share of E2E time is an open item, like a Level 1 kernel loser
 (docs/how-to-port-transformer-model-details.md "Per-component E2E gate").
 
+### Large GPU working sets: keep big buffers out of the queue's residency set (MN5 context size, 2026-12-22)
+
+Symptom: decode got slower with the configured context size even with an empty context (MN5 mn5_cb TPOT: 8k 52,
+128k 88, 256k 362 ms), the GPU idle ~6 ms before each of the 57 command buffers / token. `sample` on the process:
+69 % of the time inside `IOGPUCommandQueueSubmitCommandBuffers` (kernel). Not memory pressure (a forced 4 GB host
+level with 1 GB free was as slow) and not the KV reads (GPU busy 33 -> 48 ms only).
+
+Cause: every allocation (trunk 5.5 GB, expert pool 5 GB, KV up to 2.7 GB) sat in the one residency set attached to the
+queue. Past ~13 GB wired, macOS 27 lets part of a queue-attached set lapse and wires the whole set again before the next
+command buffer. Others hit the same wall: MoltenVK issue 2890 (~13.7 GiB, 3.4x slower), slipstream PR 1 (split
+size-capped sets: 0.6 -> 30 tok/s), oMLX issue 5996 (~4 ms per command buffer near the wired limit).
+
+Fix: `gpu.detach_min_mb` (docs/runtime.md): allocations >= 64 MB go to a second set attached per command buffer
+(`useResidencySet`, Metal's documented route), set by the model folder's manifest `runtime_settings`. TPOT 128k
+88 -> 55 ms, 256k 362 -> 58-61 ms; 8k 52.3 / 52.2 and 32k 53.1 / 52.7 ms (ABAB x 3: equal). Check it on any model
+whose GPU working set nears ~12 GB: `sample <pid> 5` and look for IOGPUCommandQueueSubmitCommandBuffers.
+
+Also sized right now (same day): the host expert level counts only memory that is free without compressing other
+apps (free + speculative + purgeable + file-backed inactive, not all inactive pages) and subtracts the session state
+and the forward's own arenas (`work_gb`, 2.0; measured +1.0-2.7 GB after the first turn).
+
 ### The levers of an SSD expert path (not just "copy fast + cache well")
 
 1. **Transfer**: reader threads, request size, direct I/O, alignment, where the bytes land (no staging copy).

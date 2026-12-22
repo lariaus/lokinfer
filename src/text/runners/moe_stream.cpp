@@ -16,15 +16,19 @@
 namespace lk::text {
 
 namespace {
-// Memory macOS can hand out now without paging: free + inactive + purgeable pages (free alone understates it: the OS
-// reclaims inactive / purgeable pages on demand). 0 when unknown.
+// Memory macOS can hand out now without compressing anyone: free + speculative + purgeable pages + the inactive
+// file-backed ones (clean file cache: dropped for free). Inactive ANONYMOUS pages belong to other apps: taking them means
+// compressing / swapping those apps (12-22: counting all inactive pages sized the host level ~5 GB too big on a busy
+// Mac -> the compressor took our own host level at 256k: 10k decompressions / s, TPOT 30 -> 450 ms). The file-backed
+// share of the inactive list is not reported: min(inactive, file-backed) bounds it. 0 when unknown.
 double availableGb() {
   vm_statistics64_data_t v{};
   mach_msg_type_number_t n = HOST_VM_INFO64_COUNT;
   if (host_statistics64(mach_host_self(), HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&v), &n) != KERN_SUCCESS)
     return 0;
   const double page = static_cast<double>(vm_page_size);
-  return (static_cast<double>(v.free_count) + v.inactive_count + v.purgeable_count) * page / 1e9;
+  const double fileInactive = std::min<double>(v.inactive_count, v.external_page_count);
+  return (static_cast<double>(v.free_count) + v.speculative_count + v.purgeable_count + fileInactive) * page / 1e9;
 }
 uint64_t nowNs() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
@@ -637,11 +641,24 @@ Expected<std::unique_ptr<MoeStreamRunner>> MoeStreamRunner::create(const json::V
       }
     const double avail = availableGb();
     if (avail > 0)
+      // work_gb: the forward's own arenas (prefill chunk activations, indexer scores, decode graphs), allocated after
+      // this sizing too: measured +1.0..1.7 GB wired after the first turn (12-22, 32k / 128k / 256k exports)
       hostGb = std::clamp(avail - static_cast<double>(nSlots) * static_cast<double>(slot) / 1e9 - stateGb -
-                              ec["host_headroom_gb"].asDouble(4.0),
+                              ec["work_gb"].asDouble(2.0) - ec["host_headroom_gb"].asDouble(4.0),
                           std::min(ec["host_min_gb"].asDouble(2.0), hostGb), hostGb);
   }
   const int nHost = static_cast<int>(static_cast<int64_t>(hostGb * 1e9) / static_cast<int64_t>(slot));
+  if (std::getenv("LOKINFER_MN5_SIZING"))
+  {
+    vm_statistics64_data_t v{};
+    mach_msg_type_number_t n = HOST_VM_INFO64_COUNT;
+    host_statistics64(mach_host_self(), HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&v), &n);
+    const double pg = static_cast<double>(vm_page_size) / 1e9;
+    std::fprintf(stderr, "moe_stream: expert cache GPU %.2f GB + host %.2f GB (available at sizing %.2f GB: free %.2f, "
+                 "wired %.2f, file-backed %.2f, inactive %.2f)\n",
+                 static_cast<double>(nSlots) * static_cast<double>(slot) / 1e9, hostGb, availableGb(),
+                 v.free_count * pg, v.wire_count * pg, v.external_page_count * pg, v.inactive_count * pg);
+  }
   ExpertCache::Options o;
   o.readers = static_cast<int>(ec["readers"].asInt(4));
   // A/B knobs: the manifest's expert_cache values, overridden by the environment (LOKINFER_MN5_PF_VOTES, ..._PF_SSD_RANK)

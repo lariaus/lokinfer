@@ -295,6 +295,8 @@ std::optional<ApiError> parseChatRequest(const Value& body, ChatRequest& r) {
   const Value& effort = body["reasoning_effort"];
   if (effort.isString() && !has(r.templateKwargs, "enable_thinking"))
     set(r.templateKwargs, "enable_thinking", boolean(effort.string != "none"));
+  // the effort itself too (templates with effort levels: Mistral 5 Nano; the model's reasoning_effort_map maps it)
+  if (effort.isString() && !has(r.templateKwargs, "reasoning_effort")) set(r.templateKwargs, "reasoning_effort", effort);
 
   if (body["ignore_eos"].kind == Value::Kind::Bool) r.ignoreEos = body["ignore_eos"].boolean;
   if (body["cache_prompt"].kind == Value::Kind::Bool) r.cachePrompt = body["cache_prompt"].boolean;

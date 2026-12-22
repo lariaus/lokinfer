@@ -292,6 +292,15 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
     else m.tmplError = t.status().message();  // raw / ids requests still work; chat requests report this
   }
 #endif
+  // manifest "runtime_settings": the folder's runtime defaults (e.g. MN5's gpu.detach_min_mb); the caller's settings
+  // and an explicit environment variable win
+  std::map<std::string, std::string> settings = opts.settings;
+  for (const std::string* k : m.man["runtime_settings"].keys()) {
+    if (settings.count(*k)) continue;
+    if (*k == "gpu.detach_min_mb" && std::getenv("LOKINFER_GPU_DETACH_MIN_MB")) continue;
+    const json::Value& v = m.man["runtime_settings"][*k];
+    settings[*k] = v.isString() ? v.string : json::dump(v, -1);
+  }
   m.bos = m.man["special_tokens"]["bos_token"].asString();
   m.eos = m.man["special_tokens"]["eos_token"].asString();
   for (const auto& v : m.man["stop_ids"].array) m.stop.push_back(static_cast<int32_t>(v.asInt()));
@@ -341,7 +350,7 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
   if (const json::Value& rn = m.man["runner"]; rn.isObject()) {
     if (rn["kind"].asString() != "moe_stream")
       return Status::error(dir + ": unknown runner kind '" + rn["kind"].asString() + "'");
-    auto g = loadGraph(dir, m.man["graphs"][rn["graph"].asString()], opts.settings);
+    auto g = loadGraph(dir, m.man["graphs"][rn["graph"].asString()], settings);
     if (!g) return Status::error("runner graph: " + g.status().message());
     auto r = MoeStreamRunner::create(rn, *g, m.man["state"], gpu());
     if (!r) return Status::error(dir + ": " + r.status().message());
@@ -355,16 +364,16 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
     m.reasoning = *rf;
   }
   if (!m.runner) {  // graph roles
-  auto pf = loadGraph(dir, m.man["graphs"]["prefill.gpu"], opts.settings);
+  auto pf = loadGraph(dir, m.man["graphs"]["prefill.gpu"], settings);
   if (!pf) return Status::error("prefill graph: " + pf.status().message());
   m.prefill = *pf;
   if (!m.man["graphs"]["prefill_kv.gpu"].isNull()) {
-    auto pk = loadGraph(dir, m.man["graphs"]["prefill_kv.gpu"], opts.settings);
+    auto pk = loadGraph(dir, m.man["graphs"]["prefill_kv.gpu"], settings);
     if (!pk) return Status::error("prefill_kv graph: " + pk.status().message());
     m.prefillKv = *pk;
   }
   if (!m.man["graphs"]["prefill_tok.gpu"].isNull() && !std::getenv("LOKINFER_NO_PREFILL_TOK")) {
-    auto pt = loadGraph(dir, m.man["graphs"]["prefill_tok.gpu"], opts.settings);
+    auto pt = loadGraph(dir, m.man["graphs"]["prefill_tok.gpu"], settings);
     if (!pt) return Status::error("prefill_tok graph: " + pt.status().message());
     m.prefillTok = *pt;
   }
@@ -392,7 +401,7 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
     m.audio->dim = static_cast<int>(ae["rows_dim"].asInt(0));
     if (m.audio->placeholder < 0 || m.audio->dim <= 0)
       return Status::error(dir + ": inputs.audio_encoder needs placeholder_id and rows_dim");
-    auto enc = loadGraph(dir, m.man["graphs"][ae["graph"].isString() ? ae["graph"].asString() : std::string("encoder.gpu")], opts.settings);
+    auto enc = loadGraph(dir, m.man["graphs"][ae["graph"].isString() ? ae["graph"].asString() : std::string("encoder.gpu")], settings);
     if (!enc) return Status::error("audio encoder graph: " + enc.status().message());
     m.audio->encoder = *enc;
   }
@@ -404,14 +413,14 @@ Expected<std::shared_ptr<TextModel>> TextModel::load(const std::string& dir, con
     std::memset(m.dummyRow->data, 0, static_cast<size_t>(dim) * 2);
     m.mediaDim = dim;
   }
-  auto dc = loadGraph(dir, m.man["graphs"]["decode.gpu"], opts.settings);
+  auto dc = loadGraph(dir, m.man["graphs"]["decode.gpu"], settings);
   if (!dc) return Status::error("decode graph: " + dc.status().message());
   m.decode = *dc;
   for (int nb = 2; nb <= 8; ++nb) {
     const json::Value& g = m.man["graphs"]["decode_b" + std::to_string(nb) + ".gpu"];
     if (!g.isObject()) continue;
     if (m.hasState) return Status::error("decode_b" + std::to_string(nb) + ": no state KV groups");
-    auto e = loadGraph(dir, g, opts.settings);
+    auto e = loadGraph(dir, g, settings);
     if (!e) return Status::error("decode_b" + std::to_string(nb) + " graph: " + e.status().message());
     if (m.decodeB.size() <= static_cast<size_t>(nb)) m.decodeB.resize(static_cast<size_t>(nb) + 1);
     m.decodeB[static_cast<size_t>(nb)] = *e;

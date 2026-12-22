@@ -90,13 +90,16 @@ def main():
         eng = W.Engine()
         eng.load(a.model, engine_knobs(a.model, 1)[name])
         try:
-            eng.generate([{"role": "user", "content": "hi"}], {}, 8, cold=False)  # warm-up, untimed
+            # warm-up, untimed: one real 2k turn in a separate conversation (text from the corpus end) so the first
+            # timed turn does not pay the cold load / cold expert cache (a served model is warm after its first turn)
+            Conv(eng, text[-int(4 * a.append * CHARS_PER_TOKEN):]).turn(a.append, 16)
             conv = Conv(eng, text)
             for d in depths:
                 if d > caps.get(name, 1 << 30):
                     break
-                while conv.depth + a.append + a.fill // 4 < d:  # untimed fill turns (1 token out)
-                    conv.turn(min(a.fill, d - conv.depth - a.append), 1)
+                # untimed fill turns (1 token out) until the conversation holds ~d tokens before the timed turn
+                while conv.depth < d - 512:
+                    conv.turn(min(a.fill, d - conv.depth), 1)
                 row = conv.turn(a.append, a.osl)
                 row.update(engine=name, label_pp=f"pp{a.append} @ d{d}", label_tg=f"tg{a.osl} @ d{d}", target=d)
                 if d in colds:

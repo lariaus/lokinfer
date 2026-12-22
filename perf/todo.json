@@ -1,6 +1,6 @@
 {
  "_comment": "The main page's TODO column: one short line per task (<= ~45 characters: it must fit on one line), rendered as is (details live in docs/todo.md, not here). status: doing | todo | done; sub: one level only when really needed; eta_hours: rough estimate of an open item (0 = waits on the user / deferred). progress: one bar from the docs/todo.md checklist counts. Recurring chores are not items. Progress counts every L checkbox in docs/todo.md incl. step sub-items (2026-11-30).",
- "updated": "2026-12-22 09:50",
+ "updated": "2026-12-22 10:45",
  "items": [
   {
    "status": "doing",
@@ -340,11 +340,11 @@
     },
     {
      "title": "4b Mistral tool-call parser + tests",
-     "status": "doing"
+     "status": "done"
     },
     {
      "title": "4c MN5 behind lokinfer-server + pi E2E",
-     "status": "todo"
+     "status": "doing"
     },
     {
      "title": "4d serving perf vs llama-server (pi)",
@@ -367,16 +367,16 @@
      "status": "done"
     },
     {
-     "title": "prefill window: bound activation memory",
-     "status": "todo"
+     "title": "prefill window 16k: no swap, done",
+     "status": "done"
     },
     {
-     "title": "empty TPOT grows with KV capacity",
-     "status": "todo"
+     "title": "KV capacity cost: residency fix (256k 6x)",
+     "status": "done"
     },
     {
      "title": "host_auto: subtract KV bytes",
-     "status": "todo"
+     "status": "done"
     },
     {
      "status": "done",

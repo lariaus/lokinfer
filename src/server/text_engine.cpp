@@ -46,13 +46,24 @@ class PipelineSlot final : public Slot {
 class PipelineModel final : public Model {
  public:
   PipelineModel(std::shared_ptr<text::TextModel> tm, ModelInfo info, text::GenerateRequest defaults)
-      : tm_(std::move(tm)), vocab_(tm_->tokenizer()), info_(std::move(info)), defaults_(std::move(defaults)) {}
+      : tm_(std::move(tm)), vocab_(tm_->tokenizer()), info_(std::move(info)), defaults_(std::move(defaults)),
+        effortMap_(tm_->manifest()["reasoning_effort_map"]) {}
   const ModelInfo& info() const override { return info_; }
   const text::Vocab& vocab() const override { return vocab_; }
   Expected<std::vector<int32_t>> renderIds(const Value& messages, const Value& tools,
                                            const Value& templateKwargs) const override {
     Value kw = templateKwargs.isObject() ? templateKwargs : Value{};
     kw.kind = Value::Kind::Object;
+    // manifest "reasoning_effort_map": the OpenAI reasoning_effort values -> the template's own levels (Mistral 5 Nano
+    // knows low / high / max and raises on anything else); an unmapped value falls back to the template's default
+    if (effortMap_.isObject() && kw.object.count("reasoning_effort") && kw.object["reasoning_effort"].isString()) {
+      const Value& to = effortMap_[kw.object["reasoning_effort"].string];
+      if (to.isString()) kw.object["reasoning_effort"] = to;
+      else {
+        kw.object.erase("reasoning_effort");
+        std::erase(kw.order, std::string("reasoning_effort"));
+      }
+    }
     if (tools.isArray() && !tools.array.empty()) {
       if (!kw.object.count("tools")) kw.order.push_back("tools");
       kw.object["tools"] = tools;
@@ -84,6 +95,7 @@ class PipelineModel final : public Model {
   text::TokenizerVocab vocab_;
   ModelInfo info_;
   text::GenerateRequest defaults_;  // the folder's chat-mode sampling defaults (e2e_options.json)
+  Value effortMap_;                 // manifest "reasoning_effort_map" (null: reasoning_effort goes to the template as is)
 };
 
 void PipelineSlot::begin(const SlotRequest& req) {

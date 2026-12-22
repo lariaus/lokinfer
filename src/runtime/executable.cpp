@@ -1123,6 +1123,8 @@ Expected<std::unique_ptr<Executable>> Executable::create(std::shared_ptr<const M
     // created without it doesn't reset another model's choice.
     if (std::string v = opts.get("gpu.inflight"); !v.empty() && opts.settings.count("gpu.inflight"))
       impl->gpu->setMaxSegments(static_cast<size_t>(std::clamp<int64_t>(opts.getInt("gpu.inflight", 2), 1, 4)));
+    if (opts.settings.count("gpu.detach_min_mb"))
+      impl->gpu->setDetach(static_cast<size_t>(std::max<int64_t>(opts.getInt("gpu.detach_min_mb", 0), 0)) << 20);
     if (opts.settings.count("gpu.keep_alive_s")) impl->gpu->setKeepAlive(std::atof(opts.get("gpu.keep_alive_s").c_str()));
     if (opts.settings.count("gpu.wait_spin_ms")) impl->gpu->setWaitSpinMs(std::atof(opts.get("gpu.wait_spin_ms").c_str()));
     if (opts.settings.count("gpu.wait_predict")) impl->gpu->setWaitPredict(opts.get("gpu.wait_predict") != "0");

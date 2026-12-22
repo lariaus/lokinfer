@@ -255,6 +255,9 @@ class GpuContext {
 
  public:
   void setKeepAlive(double s);
+  // gpu.detach_min_mb: allocations of at least `minBytes` created from now on go to the side set, attached to every
+  // command buffer instead of the queue (0 = off)
+  void setDetach(size_t minBytes);
   std::atomic<int64_t> waitSpinUs_{2000};  // gpu.wait_spin_ms: GPU waits spin this long before blocking
   void setWaitSpinMs(double ms) { waitSpinUs_ = int64_t(ms * 1000.0); }
   // gpu.wait_predict (2026-12-01): sleep through the predicted part of a GPU wait, then spin for the rest (waitEvent)
