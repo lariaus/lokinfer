@@ -341,6 +341,7 @@ bool ExpertCache::load(Key k, int keepMi, const std::unordered_set<int>& keep, i
     });
   }
   if (src.host) held2_.emplace_back(src.hostSlot, job);
+  if (demoteTo >= 0) ++st_.demotions;
   if (demoteTo >= 0) {
     lru2_.emplace_back(vk, std::make_pair(demoteTo, job));
     map2_[vk] = std::prev(lru2_.end());
@@ -435,20 +436,24 @@ bool ExpertCache::finish(const std::vector<JobRef>& pending) {
   const uint64_t t0 = nowNs();
   bool ok = true;
   for (const auto& j : pending) {
-    while (o_.waiterHelp > 0 && !j->done()) {
+    // waiter_help 3: as 1, but not while j's own work already runs on another thread (a copy here would delay the
+    // reaction to j by up to ~0.23 ms)
+    while (o_.waiterHelp > 0 && !j->done() && !(o_.waiterHelp == 3 && j->state.load() == 1)) {
       std::function<void()> fn;
       {
         std::lock_guard<std::mutex> l(qmu_);
         if (!cq_.empty()) {
           fn = std::move(cq_.front());
           cq_.pop_front();
-        } else if (o_.waiterHelp > 1 && !q_.empty()) {
+        } else if (o_.waiterHelp == 2 && !q_.empty()) {
           fn = std::move(q_.front());
           q_.pop_front();
         }
       }
       if (!fn) break;
+      const uint64_t h0 = nowNs();
       fn();
+      st_.helpedNs += nowNs() - h0;
       ++st_.helped;
     }
     if (!multi_ && !j->done()) {

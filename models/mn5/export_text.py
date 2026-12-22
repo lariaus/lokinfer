@@ -152,8 +152,9 @@ def export(out: Path | None = None, capacity: int | None = None) -> Path:
                     "copiers": 2,
                     # 12-22 A/B 17: while the main thread waits for a block's experts it runs queued copier tasks
                     # itself (2 = also SSD reads: +5 % TPOT, a read on the main thread delays its wake-up): TPOT
-                    # -0.7 / -3.8 %, TTFT equal
-                    "waiter_help": 1,
+                    # -0.7 / -3.8 %, TTFT equal. 3 (12-22 A/B 44, ABBA, same tokens): not while the awaited job already
+                    # runs on another thread (a ~0.23 ms copy there delays the reaction to it): TPOT 42.4 vs 43.4, -2.2 %
+                    "waiter_help": 3,
                     # memory pressure (dispatch source): WARN gives back half the host level, CRITICAL all, NORMAL
                     # takes it back (12-22 injection test: same tokens, level regrown)
                     "pressure": 1,

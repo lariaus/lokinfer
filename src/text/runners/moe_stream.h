@@ -46,11 +46,13 @@ using JobRef = std::shared_ptr<ExpertJob>;
 struct MoeStreamStats {
   int64_t hits = 0, misses = 0, hostHits = 0, ssdLoads = 0, hostLoads = 0, pfReads = 0, pfUsed = 0, pfWasted = 0;
   int64_t pfSkipped = 0;  // pf_ssd_rank: SSD prefetches not made
+  int64_t demotions = 0;  // GPU evictions copied to the host level
   int64_t pfCancelled = 0;  // pf_cancel: queued SSD prefetches dropped once the block's real experts were known
   int64_t gpuSlots = 0, hostSlots = 0;  // the two levels' sizes (host_auto picks the host one at load; pressure shrinks it)
   uint64_t waitKindNs[4] = {0, 0, 0, 0}, waitQueuedNs = 0;  // decode wait split (see ExpertJob::kind)
   int64_t waitKindN[4] = {0, 0, 0, 0};
   int64_t helped = 0;  // tasks the waiting main thread ran itself (waiter_help)
+  uint64_t helpedNs = 0;  // time inside those tasks (part of waitNs)
   int64_t pressureEvents = 0;  // memory-pressure warnings that shrank the host level
   int64_t forwards = 0, graphCalls = 0;
   uint64_t waitNs = 0, beginNs = 0, graphNs = 0;  // read wait (finish), cache bookkeeping, graph calls
@@ -79,7 +81,8 @@ class ExpertCache {
     int copiers = 0;
     // memory pressure: the host level shrinks on WARN (half) / CRITICAL (all) and regrows on NORMAL
     bool pressure = true;
-    // waiter_help: the waiting main thread runs queued tasks (1 copier queue, 2 copier + reader queues), 0 = sleeps
+    // waiter_help: the waiting main thread runs queued tasks (1 copier queue, 2 copier + reader queues, 3 as 1 but
+    // not while the awaited job already runs), 0 = sleeps
     int waiterHelp = 0;
   };
   ExpertCache(const std::string& file, size_t slotBytes, int nExperts, int nSlots, int nHost, rt::GpuContext* gpu,
