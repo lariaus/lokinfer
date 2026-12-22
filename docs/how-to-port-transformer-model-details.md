@@ -4056,7 +4056,7 @@ Lessons from Mistral 5 Nano (2026-12-22):
   manifest `reasoning_effort_map` (OpenAI none / minimal / low / medium / high / xhigh -> the template's values), or the
   agent's thinking level does nothing (or the template raises). Tests that assume "thinking off by default" must branch.
 - **Recommended sampling**: put the model card's sampling in `e2e_options.json` `*/chat` (MN5: temperature 1.0, top_p
-  1.0, min_p 0.005) and benchmark the sampled decode against greedy: with a 131k vocabulary a full-vocab sort per token
+  1.0, min_p 0.005) and benchmark the sampled decode against greedy: with a 262k vocabulary a full-vocab sort per token
   was 45 % of decode (fixed in the sampler: min_p filters on the logits first). A `top_k 1` control takes another code
   path and hides it.
 - **Context size for agents**: measure speed at context DEPTH, not with long prompts (bench/server/depth.py; llama-bench

@@ -287,6 +287,6 @@ coding agent sees no server overhead. Research and design: docs/impl-notes/lokin
 - `reasoning_effort` now also reaches the template; a folder's `reasoning_effort_map` maps the OpenAI values to the
   template's own levels (MN5: low / high / max, no thinking-off). Real-model tests adapted for such templates.
 - The gotcha noted on 12-21 (sampled decode = unpipelined path) mattered less than the sampler itself: a full-vocab
-  heapsort per token (131k ids) was 45 % of MN5's sampled decode. min_p now filters on the logits before any sort.
+  heapsort per token (262k ids) was 45 % of MN5's sampled decode. min_p now filters on the logits before any sort.
 - New benches: bench/server/depth.py (speed at context depth, llama-bench -d convention through the HTTP endpoints) and
   bench/server/pi_task.py (pi's real coding traffic against each server). docs/server.md 6.5a / 6.5b.

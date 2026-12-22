@@ -288,10 +288,10 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             model-card summaries) is now the MN5 chat default (e2e_options "*/chat"; benches stay greedy) and
             llama-server's flags in bench/server/concurrency.py. Measured (lokinfer-server, answer-long, 256 tokens,
             ABAB x 3): sampled 86 ms vs greedy 57 ms. Not content: sampled had FEWER expert loads (44-47 vs 49 SSD /
-            token). `sample`: 45 % of decode inside sampleToken: with no top_k, partial_sort over the whole 131k vocab
+            token). `sample`: 45 % of decode inside sampleToken: with no top_k, partial_sort over the whole 262k vocab
             = a heapsort, ~35 ms / token. Fix (src/text/sampler.cpp): greedy = linear argmax; min_p without top_p =
             pre-filter on the logits (l >= max + ln(min_p), as llama.cpp's min_p on logits, PR 17004) then sort the
-            survivors; others std::sort. Sampled now 48-61 ms = greedy 53. test_text_sampler 30 / 30 (+ a 131k-vocab
+            survivors; others std::sort. Sampled now 48-61 ms = greedy 53. test_text_sampler 30 / 30 (+ a 262k-vocab
             min_p support test vs numpy).
       - [ ] 4f optimize every serving cell that loses, re-record.
       - [ ] context size for pi (user 09:31: "128k context size seems nice, 256k would be even better ... How are
@@ -879,7 +879,7 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
       06:53: DONE. Pipeline O1 on short / medium / long: 35 / 64, 29 / 48, 32 / 32, each first difference legal. Gates
       shown to fail: stale-token loop (O1, step 2); decode pos + 64 (teacher-forced RMS 0.125 / 1.62 > 0.08 / 0.6).
       pos + 1 is inside f16 noise on this hybrid model (recorded in docs/correctness-testing.md).
-- [ ] MN5.19 results.html entries + homepage shapes (L2 / L3 records vs the fastest reference)
+- [x] MN5.19 results.html entries + homepage shapes (L2 / L3 records vs the fastest reference) (12-22 11:58 checked: results.json L2 7 cases, homepage summary 7 / 7; e2e-results.json record 5: 6 scenarios x 2 engines)
       Search online first: docs/how-to-port-transformer-model-details.md results section.
 - [x] MN5.20 (12-22 09:10: L1 64/64, L2 7/7, L3 12/12 recorded, user approved) beat every reference on every case (L1 -> L2 -> L3), then keep optimizing against ourselves (steps 14-15)
       Search online first: per step, per losing case.

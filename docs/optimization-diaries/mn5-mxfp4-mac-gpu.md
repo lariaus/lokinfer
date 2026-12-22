@@ -1233,7 +1233,7 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
 - Mistral recommends temperature 1.0 / top_p 1.0 / min_p 0.005: now the MN5 chat default (both servers in the bench).
   Sampled decode measured 86 ms vs greedy 57. Expected "content routes to other experts", but the counters said the
   opposite (sampled: fewer SSD loads). `sample`: 45 % of decode inside sampleToken: with no top_k the sampler did a
-  partial_sort over all 131k ids = a heapsort, ~35 ms / token. Fix: greedy = linear argmax; min_p without top_p =
+  partial_sort over all 262k ids = a heapsort, ~35 ms / token. Fix: greedy = linear argmax; min_p without top_p =
   filter on the logits first (l >= max + ln(min_p), as llama.cpp does), then sort the survivors; others std::sort.
   Sampled 48-61 ms = greedy. A top_k 1 control had hidden it (it takes the partial-sort-by-k path).
 - Lesson: check the counters before the theory; a control that changes the code path (top_k 1) is not a control.

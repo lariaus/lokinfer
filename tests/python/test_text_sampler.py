@@ -135,7 +135,7 @@ def test_min_p_large_vocab_support_matches_numpy(temperature):
     """min_p without top_p over a model-size vocabulary (the logit pre-filter path, 12-22): the support is exactly the
     tokens with p_i >= min_p * p_max (numpy, fp64), and every draw lands in it."""
     rng = np.random.default_rng(1)
-    logits = (rng.normal(size=131072) * 3).astype(np.float32)
+    logits = (rng.normal(size=262144) * 3).astype(np.float32)
     logits[7] = 25.0  # a clear top token, as a model's
     logits[11:40] = 24.0 - np.arange(29, dtype=np.float32) * 0.25  # a spread of near candidates around the cut
     l = logits.astype(np.float64) / temperature

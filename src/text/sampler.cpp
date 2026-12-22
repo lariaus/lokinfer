@@ -61,7 +61,7 @@ std::vector<int32_t> survivors(const float* logits, int64_t V, const SamplingPar
     return la != lb ? la > lb : a < b;
   };
   // top-k first (no full-vocabulary sort): the k best by partial sort; else a sort of the finite candidates.
-  // 12-22 (MN5, V = 131k, temperature 1 / min_p 0.005 = Mistral's recommended sampling): a partial_sort over the whole
+  // 12-22 (MN5, V = 262k, temperature 1 / min_p 0.005 = Mistral's recommended sampling): a partial_sort over the whole
   // vocabulary is a heapsort, ~35 ms per token = 45 % of decode. Greedy: one linear argmax. min_p without top_p: only
   // the tokens with l >= max + ln(min_p) can pass the exact check below (p_i / p_max = exp(l_i - max)), so they are
   // the only ones sorted (llama.cpp filters min_p on the logits too); the rest: std::sort (introsort, not a heap).
