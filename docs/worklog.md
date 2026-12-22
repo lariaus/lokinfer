@@ -3489,3 +3489,4 @@ Night (phone back, autonomous):
 - 2026-12-22 06:43 MN5: pf_defer (demand reads first) measured: demand wait -2.3 s, prefetch wait +1.65 s, net ~-1.3 ms/token; rank-threshold sweep running
 - 2026-12-22 07:13 MN5: pf_defer_rank sweeps (2 x ABCCBA): flat within noise, defer-all loses; long ABBA rank 5 vs off running; stage B floor check (7510 reads = distinct need)
 - 2026-12-22 07:32 MN5: pf_defer rank 5 accepted (TPOT median -2.2 %, mn5cpp 2a2e31f); stage B re-measured: llama.cpp prefill reads = distinct need minus its warm-up cache (tie)
+- 2026-12-22 08:21 MN5: mix_shared accepted (shared expert in the mixer graph: TPOT -3.8 %, prompt-xl cold decode -6 %, same bits, prefill equal; mn5cpp eda6013)

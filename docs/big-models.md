@@ -164,6 +164,13 @@ measured like a kernel, on both engines, per scenario:
   - one 3.34 MB F_NOCACHE read takes 0.89 ms alone at queue depth 1, the same split into 2-8 parallel chunks (the
     controller already spreads it), and 1.83 ms with 3 other reads in flight: demand latency is set by the reads
     around it, so every wasted prefetch read slows the demand reads in flight.
+- **Give the GPU expert-independent work for the expert wait.** In a MoE FFN the shared expert and the latent
+  projection of the router input do not need the routed experts; put them at the end of the graph that is committed
+  before the host waits for the experts (MN5: the block's mixer) rather than in the FFN graph that waits (Megatron
+  Core's shared-expert overlap does the same with the dispatch all-to-all). Same kernels in the same order, so the same
+  bits. MN5 (2026-12-22): ~0.1 ms of GPU work per block moved into the wait, TPOT -3.8 %, prompt-xl cold decode -6 %.
+  Next step on the same idea: start the routed experts that are already present and add the late ones (ProMoE's
+  reordered inference); exact only with per-expert partial sums combined in a fixed order.
 - **Eviction policy is not the lever; capacity and pollution are.** Replay a real session trace
   (bench/models/mn5_trace.py + mn5_cache_sim.py --trace) before building a policy. LRU, llama.cpp's ClassLRU
   (frequency classes) and prefill bypass were within 0.2 pt of decode hits at every size; capacity moved it 64 -> 94 %.

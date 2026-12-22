@@ -1099,3 +1099,19 @@ excuse: L3.9 starts by repeating answer-long alone with per-run load counts. mul
   24020.95 MiB -> the prefill read 22414 MiB = 7032 experts and reused 938 from its cache (the warm-up's). It used
   7970 experts; we read the 7510 distinct ones the prompt needs from an empty cache. Same bytes per needed expert:
   the earlier "+19 % / +7 %" was its warm-up pre-filling the cache, not a better prefill. Stage B = tie.
+- 08:10 mix_shared (research: Megatron Core's shared-expert overlap; ProMoE's reordered inference for the next step):
+  the MoE FFN's work that does not need the routed experts (hc_ffn_read, the shared expert up + down, latent_down)
+  moves to the end of the block's mixer graph: mix_i(s, sc, pos, st) -> (s, shared, z), ffn_i(s, shared, z, slots,
+  ...). With early_mix the mixer is committed before the host waits for the experts, so ~0.1 ms of GPU work per
+  block moves into the wait. Same kernels in the same order: same bits. Gate ABBA on equal exports (8448 rows):
+  39.82 / 40.78 vs 41.91 / 42.06 (-3.8 %), sha 8310f5bc3616 every arm; graph time -3.0 s / 1024 tokens, the measured
+  wait +1.9 s (it now overlaps GPU work). Same tokens on prompt-long (2 chunks), prompt-xl (8), chat-short. prompt-xl
+  decode, 128 tokens ABBA: cold expert cache 45.33 / 45.65 vs 48.19 / 48.47 (-6 %), warm repeat 29.1 / 32.7 vs
+  30.8 / 31.4 (equal). Gotcha: the first export defaulted to 4096 rows of context (the tests' ctx.size): it refused
+  prompt-xl and its first A/B was not like for like; the export default is now >= 8448. prompt-xl TTFT spread
+  14.3-16.8 s in both arms: a prefill-only ABBA with the graph / wait split is running before accepting.
+- 08:21 mix_shared ACCEPTED (mn5cpp eda6013; model folder re-exported, the previous one kept as mn5-mxfp4-prev for
+  A/Bs). prompt-xl prefill-only ABBA (3 reps per load): graph 14058 / 15350 / 15596 and 14155 / 15480 / 16767 vs
+  14145 / 15479 / 15737 and 14151 / 15474 / 15754 ms: equal (cold reps 14.06-14.16 s both). The prompt-xl prefill is
+  100 % graph-bound (wait <= 0.09 s) and its graph time grows ~10 % over 3 back-to-back prompts (heat): TTFT
+  lever for prompt-xl = prefill kernels, not I/O. Side note: generate(max_output_tokens=1) reports ttft_ms -1.

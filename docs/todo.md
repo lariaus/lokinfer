@@ -221,6 +221,12 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
                   [~] pf_defer: decode host-level prefetches at once, SSD prefetches only after the block's demand
                       reads landed (fMoE-style demand first). Defer-all loses (+1.5 %); rank 5 ACCEPTED: 8-arm ABBA
                       median -2.2 % / mean -0.7 %, same tokens, default ({t}, 2a2e31f).
+                  [x] mix_shared: the shared expert + latent_down move into the mixer graph (committed before the
+                      expert wait; Megatron's shared-expert overlap); same bits. TPOT -3.8 % (gate ABBA), prompt-xl
+                      cold decode -6 %, prefill equal (08:21, eda6013).
+                  [ ] L3 RECORD 5 (waiter_help 3 + pf_defer + mix_shared, ~-7 % TPOT on the gate).
+                  [ ] next: hide the remaining wait behind the routed experts already present (ProMoE reordered
+                      inference, made exact: per-expert down partials + fixed-order combine; numerics change once).
                   [x] stage B recheck ({t}): llama.cpp's direct-I/O counter: its prefill read 7032 experts + reused
                       938 from its load-time warm-up; ours reads the 7510 distinct needed from an empty cache: tie.
           [x] round-to-round TTFT swing (05:05): SSD stalls (sustained-read test: 6.7 GB/s, one 2.8 GB/s second), not code.
