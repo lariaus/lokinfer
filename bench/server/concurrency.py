@@ -50,7 +50,10 @@ MODELS = {
                       "gguf": "~/.cache/huggingface/hub/models--ggml-org--NemoChonk-Nano-95B-A7B-Preview-GGUF/snapshots/"
                               "f3fb9c7ea5b4f026692ac12c81666e7692a6ed2b/NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf",
                       "llama_bin": "{baselines}/llama.cpp-mn5/build/bin/llama-server",
-                      "llama_extra": ["-cmoe", "--no-repack", "--moe-cache-mib", "10000"], "eos": [2]},
+                      # sampling = the model's recommended settings, as lokinfer's folder chat default (requests
+                      # that send temperature override both; the depth bench sends 0)
+                      "llama_extra": ["-cmoe", "--no-repack", "--moe-cache-mib", "10000", "--temp", "1.0", "--top-k",
+                                      "0", "--top-p", "1.0", "--min-p", "0.005"], "eos": [2]},
 }
 # the same model at larger contexts (bench/server/depth.py): lokinfer's export capacity = the context
 for _c in (65536, 131072, 262144):

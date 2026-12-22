@@ -60,11 +60,29 @@ std::vector<int32_t> survivors(const float* logits, int64_t V, const SamplingPar
     const float la = l[static_cast<size_t>(a)], lb = l[static_cast<size_t>(b)];
     return la != lb ? la > lb : a < b;
   };
-  // top-k first (no full-vocabulary sort): the k best by partial sort; else a sort of the finite candidates
-  size_t keep = static_cast<size_t>(V);
-  if (p.topK > 0 && static_cast<int64_t>(p.topK) < V) keep = static_cast<size_t>(p.topK);
-  std::partial_sort(ids.begin(), ids.begin() + static_cast<std::ptrdiff_t>(keep), ids.end(), better);
-  ids.resize(keep);
+  // top-k first (no full-vocabulary sort): the k best by partial sort; else a sort of the finite candidates.
+  // 12-22 (MN5, V = 131k, temperature 1 / min_p 0.005 = Mistral's recommended sampling): a partial_sort over the whole
+  // vocabulary is a heapsort, ~35 ms per token = 45 % of decode. Greedy: one linear argmax. min_p without top_p: only
+  // the tokens with l >= max + ln(min_p) can pass the exact check below (p_i / p_max = exp(l_i - max)), so they are
+  // the only ones sorted (llama.cpp filters min_p on the logits too); the rest: std::sort (introsort, not a heap).
+  if (p.topK > 0 && static_cast<int64_t>(p.topK) < V) {
+    const size_t keep = static_cast<size_t>(p.topK);
+    std::partial_sort(ids.begin(), ids.begin() + static_cast<std::ptrdiff_t>(keep), ids.end(), better);
+    ids.resize(keep);
+  } else if (p.greedy()) {
+    ids.assign(1, *std::min_element(ids.begin(), ids.end(), better));
+  } else if (p.topP >= 1.0 && p.minP > 0.0) {
+    float mx = -std::numeric_limits<float>::infinity();
+    for (float x : l) mx = std::max(mx, x);
+    const double cut = static_cast<double>(mx) + std::log(p.minP) - 1e-6;  // margin: the exact test follows
+    size_t n = 0;
+    for (size_t i = 0; i < l.size(); ++i)
+      if (static_cast<double>(l[i]) >= cut) ids[n++] = static_cast<int32_t>(i);
+    ids.resize(n);
+    std::sort(ids.begin(), ids.end(), better);
+  } else {
+    std::sort(ids.begin(), ids.end(), better);
+  }
   while (!ids.empty() && std::isinf(l[static_cast<size_t>(ids.back())]) && l[static_cast<size_t>(ids.back())] < 0)
     ids.pop_back();  // banned (-inf) tokens never survive
   if (ids.empty()) return ids;

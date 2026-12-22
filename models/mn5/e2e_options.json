@@ -1,8 +1,15 @@
 {
  "_comment": "Mistral 5 Nano E2E defaults (docs/how-to-port-transformer-model-details.md 'E2E Pipeline Configurable'; docs/text-pipeline.md 'Knobs'). Read by models/mn5/pipeline.py through lokinfer's E2EConfig. Sections: '*' < '*/<mode>' < '<device>' < '<device>/<mode>'.",
- "_generation_config": {"source": "GGUF metadata (ggml-org NemoChonk-Nano-95B-A7B-Preview MXFP4): no general.sampling.* keys", "imported": {},
-                        "_why": "the GGUF carries no sampling defaults, so the reference engine samples with its own built-ins; we default to greedy (the reference runs of the goldens) and let the caller set a sampler."},
- "_bench_forced": {"sampler.temperature": 0, "stop.ignore_eos": true, "template.thinking": "auto"},
+ "_generation_config": {
+  "source": "GGUF metadata (ggml-org NemoChonk-Nano-95B-A7B-Preview MXFP4): no general.sampling.* keys",
+  "imported": {},
+  "_why": "the GGUF carries no sampling defaults, so the reference engine samples with its own built-ins; we default to greedy (the reference runs of the goldens) and let the caller set a sampler."
+ },
+ "_bench_forced": {
+  "sampler.temperature": 0,
+  "stop.ignore_eos": true,
+  "template.thinking": "auto"
+ },
  "_why__bench_forced": "the template has no thinking off switch (reasoning_effort low / high / max only), so the benchmark keeps the template's default effort, like the reference engine's runs; greedy + ignore-EOS as for every text LLM.",
  "*": {
   "sampler.temperature": 0,
@@ -20,6 +27,10 @@
  },
  "*/chat": {
   "kv.prefix_reuse": true,
-  "_why_kv.prefix_reuse": "a turn continues from the previous turn's state when its ids extend it (the template replays [THINK] + answer exactly), else from the recurrent-state snapshot at the previous prompt's end (models/mn5/pipeline.py)."
+  "_why_kv.prefix_reuse": "a turn continues from the previous turn's state when its ids extend it (the template replays [THINK] + answer exactly), else from the recurrent-state snapshot at the previous prompt's end (models/mn5/pipeline.py).",
+  "sampler.temperature": 1.0,
+  "sampler.top_p": 1.0,
+  "sampler.min_p": 0.005,
+  "_why_sampler": "chat (server / CLI chat) samples with Mistral's recommended settings for Mistral 5 Nano (temperature 1.0, top_p 1.0, min_p 0.005: the model card as summarized by LM Studio's listing and others, 12-22); benchmarks stay greedy (_bench_forced)."
  }
 }

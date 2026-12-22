@@ -12,7 +12,7 @@ here instead of hiding in an average); optional cold = the same conversation re-
 the cache-miss case). Turns are real multi-turn messages (history + the assistant's reply + the new user turn, its
 reasoning sent back as reasoning_content) as a coding agent sends them. The text is real prose / code (lokinfer's
 docs): an MoE's expert loads depend on the routed content, so random token ids would fake the expert-cache behavior.
-Method and sources: docs/server.md ("Speed at context depth").
+Method and sources: docs/server.md, 6.5a.
 """
 import argparse
 import json

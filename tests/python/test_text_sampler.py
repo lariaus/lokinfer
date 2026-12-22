@@ -128,3 +128,21 @@ def test_stop_matcher_no_holdback_without_patterns():
 def test_stop_matcher_include_match():
     out, m = _C().stop_match(["</s>"], ["x</", "s>y"], True)
     assert "".join(out) == "x</s>" and m == 0
+
+
+@pytest.mark.parametrize("temperature", [1.0, 0.6])
+def test_min_p_large_vocab_support_matches_numpy(temperature):
+    """min_p without top_p over a model-size vocabulary (the logit pre-filter path, 12-22): the support is exactly the
+    tokens with p_i >= min_p * p_max (numpy, fp64), and every draw lands in it."""
+    rng = np.random.default_rng(1)
+    logits = (rng.normal(size=131072) * 3).astype(np.float32)
+    logits[7] = 25.0  # a clear top token, as a model's
+    logits[11:40] = 24.0 - np.arange(29, dtype=np.float32) * 0.25  # a spread of near candidates around the cut
+    l = logits.astype(np.float64) / temperature
+    pr = np.exp(l - l.max())
+    want = set(np.nonzero(pr >= 0.005 * pr.max())[0].tolist())
+    got = _dist(logits.tolist(), temperature=temperature, min_p=0.005)
+    assert set(got) == want
+    draws = {_C().sample_token(logits.tolist(), temperature=temperature, min_p=0.005, seed=5, position=p)
+             for p in range(300)}
+    assert draws <= want and len(draws) > 1

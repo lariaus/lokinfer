@@ -138,6 +138,11 @@ reusable only while the ring still holds the window before the divergence point;
   `reasoning_content` (or `reasoning`, `--reasoning-key`), never in `content`. Note: llama-server renders Gemma 4 with
   thinking ON by default; send `enable_thinking` explicitly when comparing.
 - Any other `chat_template_kwargs` key is passed to the template as is.
+- `reasoning_effort` (OpenAI; pi sends it when the model has `"reasoning": true` in models.json) sets
+  `enable_thinking` (off for `none`) and is also passed to the template as `reasoning_effort`. Templates with their own
+  effort levels map it through the folder manifest's `reasoning_effort_map` (Mistral 5 Nano: none / minimal / low ->
+  low, medium / high -> high, xhigh / max -> max; its template has no thinking-off and raises on other values; the same
+  idea as vLLM's `--reasoning-effort-map`). An unmapped value falls back to the template's default.
 
 ### Tool calls
 
@@ -285,6 +290,26 @@ assertions (prompt ids, output ids). Server rows are their own section and are n
 Single-client 26B numbers (S6): pi1 TTFT cold 1410 ms / warm 305 ms / TPOT 9.8 ms (llama-server 1879 / 526 / 14.0),
 long8k1 6335 / 365 / 10.1 (9351 / 737 / 16.3), long16k1 16393 / 412 / 10.6 (26494 / 885 / 16.3). Full tables in the
 phase notes.
+
+### 6.5a Speed at context depth: `bench/server/depth.py`
+
+How fast is a turn when the conversation already holds D tokens? The llama-bench `-d` convention (llama.cpp PR 13096,
+discussion 16578), through the servers like llama-benchy `--enable-prefix-caching`: one real multi-turn conversation
+per engine is grown to each depth with untimed turns, then one timed turn appends ~2048 tokens and generates 128.
+Rows: TTFT of that turn (the new tokens read over the cached ones), decode tok/s, the server's `cached_tokens`
+(a turn that re-read everything shows here), and optionally a cold re-read of the whole conversation (the cache-miss
+case: server restart, another conversation on the single slot). The text is real prose / code (the docs): an MoE's
+expert loads depend on the content, random ids would fake the expert cache. Pilot first (depths 0 and 4096, both
+engines) and check `cached` = the depth before a long run.
+
+MN5 (mn5-mxfp4-256k, 2026-12-22): a 2k-token turn starts in 6.1-6.6 s at every depth 0..229k, decode 27-35 tok/s
+(229k: 27); llama-server 12.9-20 s and 8.3-8.7 tok/s at 0..33k. Cold re-read: 35k 74 s, 133k 318 s.
+
+### 6.5b A coding agent's real traffic: `bench/server/pi_task.py`
+
+pi runs small real coding tasks (fix a bug, add a function + tests) against each server, rounds alternating the
+engines; per task: wall time, turns, solved (the task's own check), tokens. Outputs differ between engines (greedy
+splits at near-ties), so compare wall time per solved task with the turns next to it.
 
 ### 6.5 Known limits and open items
 

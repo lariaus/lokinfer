@@ -273,11 +273,24 @@ same machine, same cache budget); MLX L3 not comparable (no expert streaming: sw
             "tests fail, find the bug, fix with edit, re-run" on a 3-function stats.py (median missing parentheses):
             turn 1 = 3 parallel calls (bash test run, read x2), turn 2 = edit (correct fix), turn 3 = bash -> "all
             tests passed", turn 4 = summary; 24 s wall, 4 requests, 0 failed, turns 2-4 cacheRead 1462-1853. DONE.
-      - [ ] 4d serving perf vs llama-server (same GGUF, same moe cache budget) through the HTTP bench worker: pi-shaped
+      - [~] 4d serving perf vs llama-server (same GGUF, same moe cache budget) through the HTTP bench worker: pi-shaped
             prompts (pi system prompt + tools, multi-turn prefix reuse): TTFT cold / warm, TPOT. Search online first:
             llama-server slot prompt cache / cache_reuse, vLLM benchmark_serving multi-turn.
-      - [ ] 4e sampled decode (pi's default temperature): measure the unpipelined CPU-sampling path on MN5, fix if it
+            11:40 bench/server/pi_task.py (new): pi runs real coding tasks (fix a bug; add a function + tests) against
+            each server, rounds alternating. Preliminary (lokinfer greedy vs llama-server's default sampling 0.8):
+            12 / 12 solved; median wall fix-median 28.5 vs 48.7 s, add-function 30.5 vs 77.9 s. Re-run with both on the
+            model's recommended sampling: running 11:47.
+      - [x] 4e sampled decode (pi's default temperature): measure the unpipelined CPU-sampling path on MN5, fix if it
             loses. Search online first: llama.cpp GPU sampling (backend sampler), MLX sampling on device.
+            DONE 11:46: Mistral's recommended sampling (temperature 1.0, top_p 1.0, min_p 0.005; LM Studio listing /
+            model-card summaries) is now the MN5 chat default (e2e_options "*/chat"; benches stay greedy) and
+            llama-server's flags in bench/server/concurrency.py. Measured (lokinfer-server, answer-long, 256 tokens,
+            ABAB x 3): sampled 86 ms vs greedy 57 ms. Not content: sampled had FEWER expert loads (44-47 vs 49 SSD /
+            token). `sample`: 45 % of decode inside sampleToken: with no top_k, partial_sort over the whole 131k vocab
+            = a heapsort, ~35 ms / token. Fix (src/text/sampler.cpp): greedy = linear argmax; min_p without top_p =
+            pre-filter on the logits (l >= max + ln(min_p), as llama.cpp's min_p on logits, PR 17004) then sort the
+            survivors; others std::sort. Sampled now 48-61 ms = greedy 53. test_text_sampler 30 / 30 (+ a 131k-vocab
+            min_p support test vs numpy).
       - [ ] 4f optimize every serving cell that loses, re-record.
       - [ ] context size for pi (user 09:31: "128k context size seems nice, 256k would be even better ... How are
             these things decided?"): pi auto-compacts at contextWindow - 16384 and keeps ~20k recent tokens (pi
